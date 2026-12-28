@@ -480,8 +480,10 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
   });
   const baseLineW = (state.lineWidth || 5) * us;
   const selectedLeg = (state.selectedLegIdx !== null && primary?.legs?.[state.selectedLegIdx]) ? primary.legs[state.selectedLegIdx] : null;
+  const hideMissedLeg = !isCleanStatic && state.pkSyncMode === 'leg' && state.selectedLegIdx !== null;
 
   for (const r of drawOrder) {
+    if (hideMissedLeg && r.legs?.[state.selectedLegIdx]?.missed) continue;
     const isHov = hasHover && r.id === hoveredId;
     const lineW = isHov ? baseLineW * 1.35 : baseLineW;
     const trk = r.track;
@@ -660,6 +662,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     let finishAnchor = null;
 
     for (const r of drawOrder) {
+      if (hideMissedLeg && r.legs?.[state.selectedLegIdx]?.missed) continue;
       const isHov = hasHover && r.id === hoveredId;
       const lc = computeRunnerLifecycle(r, globalT, state.selectedLegIdx, state.pkSyncMode, primary, state.course, visRunners.length);
       if (!startAnchor && lc.startPt) startAnchor = lc.startPt;

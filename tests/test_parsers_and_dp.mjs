@@ -627,4 +627,68 @@ test('v1.5.0 computeRunnerLifecycle & computeSmartTagLayout anti-clutter rules',
   assert.equal(layFocusActive.tags.length, 4); // Top 3 + primary (#8)
 });
 
+// 19. v1.5.1 Regression: truncated-cost DP snapping & DNF/missed-leg exclusion
+test('v1.5.1 truncated-cost DP keeps valid punches & excludes missed legs from PK', () => {
+  const controls = [
+    { id: 'S', x: 0, y: 0 },
+    { id: '1', x: 100, y: 0 },
+    { id: '2', x: 200, y: 0 },
+    { id: '3', x: 600, y: 0 }, // unvisited DNF control (400px away!)
+    { id: '4', x: 700, y: 400 }, // unvisited DNF control (566px away!)
+  ];
+  const dnfTrack = [
+    [0, 0, 0, 0, 3, 0, 0, 0, 0],
+    [100, 0, 30, 100, 3, 0, 0, 0, 0],
+    [200, 0, 60, 200, 3, 0, 0, 0, 0],
+    [210, 10, 90, 214, 1, 0, 0, 0, 0],
+    [205, 15, 120, 220, 1, 0, 0, 0, 0],
+  ];
+  const snap = snapControlsToTrackDP(controls, dnfTrack, { scalePxPerM: 1.0 });
+  assert.equal(snap.missedCount, 2);
+  assert.equal(snap.matchedControls[0].missed, false);
+  assert.equal(snap.matchedControls[1].missed, false);
+  assert.equal(snap.matchedControls[2].missed, false);
+  assert.ok(snap.matchedControls[2].snapErrPx < 1.0, `Valid control 2 hijacked: ${snap.matchedControls[2].snapErrPx}px`);
+  assert.equal(snap.matchedControls[3].missed, true);
+  assert.equal(snap.matchedControls[4].missed, true);
+
+  const dnfLegs = buildRunnerLegs(dnfTrack, snap.matchedControls, 1.0);
+  assert.equal(dnfLegs[0].missed, false);
+  assert.equal(dnfLegs[1].missed, false);
+  assert.equal(dnfLegs[2].missed, true);
+  assert.equal(dnfLegs[3].missed, true);
+
+  const rOk = {
+    id: 'ok', tag: 'OK', color: '#2563eb', visible: true,
+    track: [[200, 0, 60, 200, 3, 0, 0, 0, 0], [600, 0, 360, 600, 3, 0, 0, 0, 0]],
+    legs: [
+      { id: 'S→1', dt: 30, detour: 0, missed: false },
+      { id: '1→2', dt: 30, detour: 0, missed: false },
+      { id: '2→3', i1: 0, i2: 1, t1: 60, t2: 360, dt: 300, detour: 0, missed: false },
+      { id: '3→4', dt: 100, detour: 0, missed: false },
+    ],
+    meta: { total_time: 460, total_dist: 700 },
+  };
+  const rDnf = {
+    id: 'dnf', tag: 'DNF', color: '#9333ea', visible: true,
+    track: dnfTrack,
+    legs: dnfLegs,
+    meta: { total_time: 120, total_dist: 220 },
+  };
+  const cmp = buildPkComparison([rDnf, rOk]);
+  const row23 = cmp.rows[2];
+  assert.equal(row23.entries[0].missed, true);
+  assert.equal(row23.entries[0].isBest, false);
+  assert.equal(row23.entries[1].isBest, true);
+  assert.equal(row23.entries[1].dt, 300);
+
+  state.runners = [rOk, rDnf];
+  state.primaryRunnerIdx = 0;
+  const st = computeLivePkStandings([rDnf, rOk], 200, 2, 'leg', { scalePxPerM: 1.0, controls });
+  assert.equal(st[0].r.id, 'ok');
+  assert.equal(st[1].r.id, 'dnf');
+  assert.equal(st[1].missed, true);
+  assert.equal(st[1].badge, '--');
+});
+
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

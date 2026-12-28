@@ -217,12 +217,20 @@ export function applyGpxAlignment(gpx, anchors, imgW, imgH, dual = false, splitI
  * finds strictly increasing track indices idx_0 < idx_1 < ... < idx_{K-1} minimizing total Euclidean error.
  * Runs subsampled DP (<=500 states) then locally refines each match +-15 points.
  */
-export function snapControlsToTrackDP(controls, track) {
+export function snapControlsToTrackDP(controls, track, opts = {}) {
   const K = controls ? controls.length : 0;
   const N = track ? track.length : 0;
   if (K < 2 || N < K) throw new Error('Need at least 2 controls and enough track points');
 
-  // Downsample track indices to at most 480 candidates for fast O(K * M^2) DP
+  // Truncated quadratic cost (Huber-like flat tail beyond rCap) so an unvisited/DNF
+  // control 200-500px away can never hijack earlier valid punches.
+  const rCap = Number.isFinite(opts.maxSnapPx)
+    ? Math.max(10, opts.maxSnapPx)
+    : 55 * Math.max(0.5, opts.scalePxPerM || 1.0);
+  const cap2 = rCap * rCap;
+  const snapCost = d => (d <= rCap ? d * d : cap2 + 0.01 * (d - rCap));
+
+  // Downsample track indices to at most 480 candidates for fast O(K * M) DP
   const stride = Math.max(1, Math.ceil(N / 420));
   const candIdx = [];
   for (let i = 0; i < N; i += stride) candIdx.push(i);
@@ -237,7 +245,7 @@ export function snapControlsToTrackDP(controls, track) {
   for (let j = 0; j < M; j++) {
     const p = track[candIdx[j]];
     const d = Math.hypot(p[0] - controls[0].x, p[1] - controls[0].y);
-    dp[0][j] = d * d;
+    dp[0][j] = snapCost(d);
   }
 
   for (let k = 1; k < K; k++) {
@@ -253,8 +261,7 @@ export function snapControlsToTrackDP(controls, track) {
       if (bestPrev < INF) {
         const p = track[candIdx[j]];
         const d = Math.hypot(p[0] - c.x, p[1] - c.y);
-        // Tiny tie-break preference against lingering way past control
-        dp[k][j] = bestPrev + d * d;
+        dp[k][j] = bestPrev + snapCost(d);
         parent[k][j] = bestPrevJ;
       }
     }
@@ -291,12 +298,22 @@ export function snapControlsToTrackDP(controls, track) {
     refined[k] = bestI;
   }
 
-  let sqSum = 0;
+  let validSqSum = 0;
+  let validCount = 0;
+  let allSqSum = 0;
+  let missedCount = 0;
   const matched = controls.map((c, k) => {
     const idx = refined[k];
     const p = track[idx];
     const err = Math.hypot(p[0] - c.x, p[1] - c.y);
-    sqSum += err * err;
+    const missed = err > rCap;
+    allSqSum += err * err;
+    if (missed) {
+      missedCount++;
+    } else {
+      validSqSum += err * err;
+      validCount++;
+    }
     return {
       ...c,
       id: c.id || (k === 0 ? 'S' : (k === K - 1 ? 'F' : String(k))),
@@ -305,11 +322,16 @@ export function snapControlsToTrackDP(controls, track) {
       idx,
       t: Math.round(p[2] * 10) / 10,
       snapErrPx: Math.round(err * 10) / 10,
+      missed,
     };
   });
+  const rmsPx = validCount > 0
+    ? Math.sqrt(validSqSum / validCount)
+    : Math.sqrt(allSqSum / K);
   return {
     matchedControls: matched,
-    rmsPx: Math.round(Math.sqrt(sqSum / K) * 100) / 100,
+    rmsPx: Math.round(rmsPx * 100) / 100,
+    missedCount,
   };
 }
 

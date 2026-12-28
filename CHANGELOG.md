@@ -2,6 +2,15 @@
 
 版本口径：`MAJOR`（大版本大功能）· `MINOR`（小版本小功能）· `PATCH`（第三位修 bug / debug）。
 
+## v1.5.1 — 2026-12-28
+
+**修复：未打卡/中途退赛（DNF）选手的 DP 错位吸附与假排名 bug**：
+- **截断代价单调 DP**（`src/js/core/align.js`）：`snapControlsToTrackDP()` 对超出阈值 `rCap`（默认 `55m`，按 `scalePxPerM` 换算）的距离改用平坦尾代价，防止未去过的远端检查点拉偏前段已打卡点位，并输出 `missed` 与有效点 `rmsPx`。
+- **缺段标记与全链路排除**（`src/js/core/metrics.js`、`src/js/core/state.js`、`src/js/core/camera.js`、`src/js/render/scene-renderer.js`、`src/js/export/video-export.js`、`src/js/ui/panels.js`、`src/css/app.css`）：
+  - `buildRunnerLegs()` 自动标记未打卡相邻分段为 `missed: true`（保留晚开表的 `S→1` 起点宽容）；
+  - 分段 PK 对比矩阵与实时榜排除缺段选手（置灰沉底显示 `--`，不再伪造假第一名）；
+  - 分段起点对齐回放、镜头取景、时长计算与视频 HUD 均自动跳过 `missed` 选手，避免错位箭头停留在无关点标处。
+
 ## v1.5.0 — 2026-12-28
 
 **科学防拥堵标签引擎（起终点聚合、到达渐隐、密集裁剪 `+N` 与悬停聚光灯）**：

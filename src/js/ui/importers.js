@@ -574,7 +574,7 @@ export function realignAllGpxRunners(opts = {}) {
           r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
         } else {
           try {
-            const snap = snapControlsToTrackDP(r.controls, r.track);
+            const snap = snapControlsToTrackDP(r.controls, r.track, { scalePxPerM: res.scalePxPerM });
             r.controls = snap.matchedControls;
             r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
           } catch (_) {}
@@ -871,7 +871,7 @@ export function runDpSnapOnRunners() {
     id: i === 0 ? 'S' : (i === srcCtrls.length - 1 ? 'F' : String(i)),
   }));
   try {
-    const res = snapControlsToTrackDP(fixed, p.track);
+    const res = snapControlsToTrackDP(fixed, p.track, { scalePxPerM: state.course.scalePxPerM });
     p.controls = res.matchedControls;
     p.legs = buildRunnerLegs(p.track, p.controls, state.course.scalePxPerM);
     state.course.controls = p.controls.map((c, i) => ({
@@ -882,7 +882,7 @@ export function runDpSnapOnRunners() {
     for (const r of state.runners) {
       if (r === p || !r.track?.length || (r.legs && r.legs.length > 0)) continue;
       try {
-        const sr = snapControlsToTrackDP(fixed, r.track);
+        const sr = snapControlsToTrackDP(fixed, r.track, { scalePxPerM: state.course.scalePxPerM });
         r.controls = sr.matchedControls;
         r.legs = buildRunnerLegs(r.track, r.controls, state.course.scalePxPerM);
       } catch (_) {}

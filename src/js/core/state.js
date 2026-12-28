@@ -257,9 +257,10 @@ export function getGlobalMaxTime() {
     const primary = getPrimaryRunner();
     const pLeg = primary?.legs?.[state.selectedLegIdx];
     if (pLeg) {
-      let maxDt = pLeg.dt;
+      let maxDt = pLeg.missed ? 0 : pLeg.dt;
       for (const r of vis) {
-        if (r.legs?.[state.selectedLegIdx]) maxDt = Math.max(maxDt, r.legs[state.selectedLegIdx].dt);
+        const rL = r.legs?.[state.selectedLegIdx];
+        if (rL && !rL.missed) maxDt = Math.max(maxDt, rL.dt);
       }
       return pLeg.t1 + maxDt;
     }

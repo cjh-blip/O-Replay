@@ -29,6 +29,7 @@ export function computeBounds(runners, course, scopeLegIdx = null) {
     if (!r.track || !r.track.length) continue;
     let i1 = 0, i2 = r.track.length - 1;
     if (scopeLegIdx !== null && r.legs?.[scopeLegIdx]) {
+      if (r.legs[scopeLegIdx].missed) continue;
       i1 = Math.max(0, r.legs[scopeLegIdx].i1);
       i2 = Math.min(r.track.length - 1, r.legs[scopeLegIdx].i2);
     }
@@ -66,10 +67,10 @@ export function buildLegShotPlan(runners, course, vidW, vidH, raceFitZoom, zoomM
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (y < minY) minY = y; if (y > maxY) maxY = y;
     };
-    let maxLegDt = primary.legs[idx].dt;
+    let maxLegDt = primary.legs[idx].missed ? 0 : primary.legs[idx].dt;
     for (const r of runners) {
       const L = r.legs?.[idx];
-      if (!L || !r.track?.length) continue;
+      if (!L || L.missed || !r.track?.length) continue;
       maxLegDt = Math.max(maxLegDt, L.dt);
       const i1 = Math.max(0, Math.min(r.track.length - 1, L.i1));
       const i2 = Math.max(i1, Math.min(r.track.length - 1, L.i2));
@@ -221,10 +222,12 @@ export function getVideoScopeInfo(state, scopeOverride = null) {
     const pLeg = primary.legs[scopeLegIdx];
     tStart = pLeg.t1;
     if (state.pkSyncMode === 'leg') {
-      const maxDt = Math.max(...vis.map(r => r.legs?.[scopeLegIdx]?.dt || pLeg.dt));
+      const validDts = vis.map(r => r.legs?.[scopeLegIdx]).filter(L => L && !L.missed).map(L => L.dt);
+      const maxDt = validDts.length ? Math.max(...validDts) : pLeg.dt;
       tEnd = tStart + maxDt;
     } else {
-      tEnd = Math.max(...vis.map(r => r.legs?.[scopeLegIdx]?.t2 || pLeg.t2));
+      const validT2s = vis.map(r => r.legs?.[scopeLegIdx]).filter(L => L && !L.missed).map(L => L.t2);
+      tEnd = validT2s.length ? Math.max(...validT2s) : pLeg.t2;
     }
   }
   const bounds = computeBounds(vis, state.course, scopeLegIdx);

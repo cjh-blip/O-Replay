@@ -161,7 +161,10 @@ function drawVideoHud(ctx, W, H, globalT, tStart, tEnd, scopeLegIdx, visRunners)
 
   // PK live leaderboard under top-left box when 2+ runners visible (responsive 1-2 col for up to 30 runners)
   if (visRunners.length > 1) {
-    const standings = computeLivePkStandings(visRunners, globalT, scopeLegIdx, state.pkSyncMode, state.course);
+    const rawStandings = computeLivePkStandings(visRunners, globalT, scopeLegIdx, state.pkSyncMode, state.course);
+    const standings = (scopeLegIdx !== null && state.pkSyncMode === 'leg')
+      ? rawStandings.filter(it => !it.missed)
+      : rawStandings;
     const n = standings.length;
     const startY = pad + boxH + 8 * hs;
     const availH = Math.max(80 * hs, H - startY - (pad + 68 * hs));

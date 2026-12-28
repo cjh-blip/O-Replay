@@ -127,10 +127,10 @@ export function updateHUD() {
     const rowsHtml = shown.map((item, idx) => {
       const rank = item.rankOverride || (idx + 1);
       return `
-      <div class="pk-hud-row" data-runner-id="${escapeHtml(item.r.id)}">
+      <div class="pk-hud-row ${item.missed ? 'pk-row-miss' : ''}" data-runner-id="${escapeHtml(item.r.id)}">
         <span class="pk-dot" style="background:${sanitizeColor(item.r.color)}"></span>
-        <span class="pk-hud-name">${rank}. ${escapeHtml(item.r.tag)}</span>
-        <span class="pk-gap ${item.finished ? 'pk-fin' : ''}">${escapeHtml(item.badge)}</span>
+        <span class="pk-hud-name">${item.missed ? '—' : `${rank}.`} ${escapeHtml(item.r.tag)}</span>
+        <span class="pk-gap ${item.finished ? 'pk-fin' : ''} ${item.missed ? 'pk-miss' : ''}">${escapeHtml(item.badge)}</span>
       </div>`;
     }).join('');
     pkEl.innerHTML = `${headHtml}<div class="pk-hud-list">${rowsHtml}</div>`;
@@ -164,12 +164,12 @@ export function renderLegsTable() {
   else if (state.sortBy === 'low') list.sort((a, b) => (b.low_s || 0) - (a.low_s || 0));
 
   tbody.innerHTML = list.map(L => `
-    <tr data-leg="${L.origIdx}" class="${state.selectedLegIdx === L.origIdx ? 'selected' : ''}">
+    <tr data-leg="${L.origIdx}" class="${state.selectedLegIdx === L.origIdx ? 'selected' : ''} ${L.missed ? 'pk-miss' : ''}">
       <td><strong>${escapeHtml(L.id)}</strong></td>
-      <td class="mono">${fmtTime(L.dt)}</td>
-      <td class="mono">${Math.round(L.act_d)}/${Math.round(L.str_d)}</td>
-      <td class="mono ${L.detour >= 25 ? 'detour-hi' : 'detour-ok'}">${L.detour >= 0 ? '+' : ''}${L.detour.toFixed(0)}%</td>
-      <td class="mono">${fmtPaceFromSec(L.pace_s)}</td>
+      <td class="mono">${L.missed ? '--' : fmtTime(L.dt)}</td>
+      <td class="mono">${L.missed ? '--' : `${Math.round(L.act_d)}/${Math.round(L.str_d)}`}</td>
+      <td class="mono ${L.missed ? 'pk-miss' : (L.detour >= 25 ? 'detour-hi' : 'detour-ok')}">${L.missed ? '--' : `${L.detour >= 0 ? '+' : ''}${L.detour.toFixed(0)}%`}</td>
+      <td class="mono">${L.missed ? '--' : fmtPaceFromSec(L.pace_s)}</td>
     </tr>
   `).join('');
   tbody.querySelectorAll('tr[data-leg]').forEach(tr => {
@@ -187,7 +187,9 @@ export function setPkVisibilityPreset(mode) {
     const legIdx = state.selectedLegIdx;
     const ranked = state.runners.map((r, i) => ({
       i,
-      metric: (legIdx !== null && r.legs?.[legIdx]) ? r.legs[legIdx].dt : (r.meta?.total_time || Infinity),
+      metric: (legIdx !== null && r.legs?.[legIdx])
+        ? (r.legs[legIdx].missed ? Infinity : r.legs[legIdx].dt)
+        : (r.meta?.total_time || Infinity),
     })).sort((a, b) => a.metric - b.metric);
     const keep = new Set(ranked.slice(0, 5).map(x => x.i));
     state.runners.forEach((r, i) => { r.visible = keep.has(i); });
@@ -205,7 +207,7 @@ export function renderPkPanel() {
   rosterEl.innerHTML = state.runners.map((r, idx) => {
     const selLeg = state.selectedLegIdx !== null ? r.legs?.[state.selectedLegIdx] : null;
     const metaTxt = selLeg
-      ? `${fmtTime(selLeg.dt)} · ${Math.round(selLeg.act_d)}m`
+      ? (selLeg.missed ? (state.lang === 'en' ? 'Missed' : '未跑该段') : `${fmtTime(selLeg.dt)} · ${Math.round(selLeg.act_d)}m`)
       : `${fmtTime(r.meta?.total_time)} · ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}k`;
     return `
     <div class="pk-card" data-runner-id="${escapeHtml(r.id)}">
@@ -285,6 +287,7 @@ export function renderPkPanel() {
     <tr data-pk-leg="${row.legIdx}" class="${state.selectedLegIdx === row.legIdx ? 'selected' : ''}">
       <td><strong>${escapeHtml(row.legId)}</strong></td>
       ${row.entries.map(en => {
+        if (en.missed) return `<td class="mono pk-miss">--</td>`;
         const showGap = !en.isBest && (en.gapRounded ?? Math.round(en.gap)) > 0;
         return `
         <td class="mono ${en.isBest ? 'pk-win' : 'pk-lag'}">
@@ -369,7 +372,7 @@ export function selectLeg(idx) {
   let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
   for (const r of getVisibleRunners()) {
     const rL = r.legs?.[idx];
-    if (!rL || !r.track?.length) continue;
+    if (!rL || rL.missed || !r.track?.length) continue;
     for (let i = Math.max(0, rL.i1); i <= Math.min(r.track.length - 1, rL.i2); i++) {
       const pt = r.track[i];
       if (!pt) continue;

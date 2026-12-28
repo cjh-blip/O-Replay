@@ -56,6 +56,7 @@ export function buildRunnerLegs(track, matchedControls, scalePxPerM = 1.0) {
       if ((track[j][4] || 0) < 1.1) lowS += stepDt;
       if (track[j][6] > 0) { hrSum += track[j][6]; hrCnt++; }
     }
+    const missed = (k > 0 && !!c1.missed) || !!c2.missed;
     legs.push({
       id: `${c1.id}→${c2.id}`,
       from: c1.id, to: c2.id,
@@ -66,6 +67,7 @@ export function buildRunnerLegs(track, matchedControls, scalePxPerM = 1.0) {
       detour: Math.round(detour * 10) / 10, pace_s: Math.round(paceS * 10) / 10,
       climb: Math.round(climb * 10) / 10, avg_hr: hrCnt ? Math.round((hrSum / hrCnt) * 10) / 10 : 0,
       low_s: Math.round(lowS),
+      missed,
     });
   }
   return legs;
@@ -111,26 +113,41 @@ export function buildPkComparison(runners) {
   const rows = [];
   for (let i = 0; i < nLegs; i++) {
     const legId = valid[0].legs[i].id;
-    const times = valid.map(r => r.legs[i].dt);
-    const minDt = Math.min(...times);
-    const minRounded = Math.round(minDt);
+    const validTimes = valid.filter(r => !r.legs[i].missed).map(r => r.legs[i].dt);
+    const minDt = validTimes.length ? Math.min(...validTimes) : Infinity;
+    const minRounded = Number.isFinite(minDt) ? Math.round(minDt) : Infinity;
     rows.push({
       legIdx: i,
       legId,
       minDt,
-      entries: valid.map((r, ri) => {
-        const gap = times[ri] - minDt;
-        const gapRounded = Math.round(times[ri]) - minRounded;
-        const isBest = Math.abs(gap) < 0.05 || gapRounded <= 0;
+      entries: valid.map(r => {
+        const L = r.legs[i];
+        if (L.missed) {
+          return {
+            runnerId: r.id,
+            tag: r.tag,
+            color: r.color,
+            dt: null,
+            gap: Infinity,
+            gapRounded: null,
+            isBest: false,
+            missed: true,
+            detour: 0,
+          };
+        }
+        const gap = L.dt - minDt;
+        const gapRounded = Math.round(L.dt) - minRounded;
+        const isBest = Number.isFinite(minDt) && (Math.abs(gap) < 0.05 || gapRounded <= 0);
         return {
           runnerId: r.id,
           tag: r.tag,
           color: r.color,
-          dt: times[ri],
+          dt: L.dt,
           gap: Math.max(0, gap),
           gapRounded: Math.max(0, gapRounded),
           isBest,
-          detour: r.legs[i].detour,
+          missed: false,
+          detour: L.detour,
         };
       }),
     });
@@ -160,6 +177,9 @@ export function computeLivePkStandings(visRunners, globalT, selectedLegIdx, pkSy
       const rt = getRunnerTimeAtGlobal(r, globalT, selectedLegIdx, 'leg');
       const st = getInterpolatedState(r.track, rt);
       const rLeg = r.legs?.[selectedLegIdx];
+      if (rLeg && rLeg.missed) {
+        return { r, finished: false, missed: true, finishSec: Infinity, remM: Infinity, distM: 0, legIdx: selectedLegIdx, badge: '--' };
+      }
       if (rLeg && r.track?.length) {
         const finished = elapsed >= rLeg.dt - 0.05;
         const fallbackPt = r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i2))];
@@ -169,11 +189,12 @@ export function computeLivePkStandings(visRunners, globalT, selectedLegIdx, pkSy
         const dBase = r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i1))]?.[3] || 0;
         const distM = Math.max(0, (st.pt[3] || 0) - dBase);
         const badge = finished ? `✓ ${fmtTime(rLeg.dt)}` : `→${Math.round(remM)}m`;
-        return { r, finished, finishSec: rLeg.dt, remM, distM, legIdx: selectedLegIdx, badge };
+        return { r, finished, missed: false, finishSec: rLeg.dt, remM, distM, legIdx: selectedLegIdx, badge };
       }
       const distM = Math.max(0, st.pt[3] || 0);
-      return { r, finished: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
+      return { r, finished: false, missed: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
     }).sort((a, b) => {
+      if (!!a.missed !== !!b.missed) return a.missed ? 1 : -1;
       if (a.finished !== b.finished) return a.finished ? -1 : 1;
       if (a.finished) return a.finishSec - b.finishSec;
       if (a.remM !== b.remM) return a.remM - b.remM;
@@ -233,10 +254,12 @@ export function computeRunnerLifecycle(r, globalT, selectedLegIdx, pkSyncMode, p
   let timeSinceFinish = -1;
   let startPt = null;
   let finishPt = null;
+  let missed = false;
 
   if (inLegSync) {
     const pLeg = primary.legs[selectedLegIdx];
     const rLeg = r.legs[selectedLegIdx];
+    missed = !!rLeg.missed;
     const elapsed = Math.max(0, globalT - pLeg.t1);
     timeSinceStart = elapsed;
     timeSinceFinish = elapsed - rLeg.dt;
@@ -265,7 +288,7 @@ export function computeRunnerLifecycle(r, globalT, selectedLegIdx, pkSyncMode, p
 
   if (visCount < 4) {
     return {
-      rt, pos, finished, timeSinceStart, timeSinceFinish,
+      rt, pos, finished, missed, timeSinceStart, timeSinceFinish,
       distFromStartM, distToFinishM,
       atStart: false, finishTagAlpha: 1, arrowAlpha: 1, arrowScaleMul: 1,
       startPt, finishPt,
@@ -285,7 +308,7 @@ export function computeRunnerLifecycle(r, globalT, selectedLegIdx, pkSyncMode, p
     arrowScaleMul = 1 - u * (1 - 0.58);
   }
   return {
-    rt, pos, finished, timeSinceStart, timeSinceFinish,
+    rt, pos, finished, missed, timeSinceStart, timeSinceFinish,
     distFromStartM, distToFinishM,
     atStart, finishTagAlpha, arrowAlpha, arrowScaleMul,
     startPt, finishPt,
