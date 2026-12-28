@@ -78,21 +78,33 @@ export async function runLocalTesseractOcr(processedDataUrl, onProgress) {
   return res?.data?.text || '';
 }
 
+const RECEIPT_OCR_PROMPT = [
+  'You are reading a thermal orienteering split receipt (SI / HuaRui / LeJia / Dongfangdaoer / EMIT).',
+  'Output ONLY clean plain text lines with NO markdown, NO code fences, NO extra commentary:',
+  '1) If a Start wall-clock time is printed (e.g. Start 09:30:00), output first line: START HH:MM:SS',
+  '2) Then one line per control in exact order:',
+  '   S 00:00',
+  '   1 (code) MM:SS   (or H:MM:SS if >= 1 hour; include BOTH cumulative and leg time if both are printed: e.g. 1 (31) 03:12 03:12)',
+  '   F HH:MM:SS',
+  'Be extremely accurate with every digit. Do not invent missing controls.',
+].join('\n');
+
+export const VISION_PROVIDERS = {
+  zhipu:       { protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4v-flash', label: '智谱 GLM-4V (免费额度)' },
+  qwen:        { protocol: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-vl-max', label: '通义千问 Qwen-VL' },
+  siliconflow: { protocol: 'openai', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-VL-72B-Instruct', label: '硅基流动 SiliconFlow' },
+  openai:      { protocol: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', label: 'OpenAI / 兼容中转' },
+  openrouter:  { protocol: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', label: 'OpenRouter' },
+  gemini:      { protocol: 'gemini', baseUrl: '', model: 'gemini-2.5-flash', label: 'Google Gemini 原生' },
+  ollama:      { protocol: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5vl', label: '本地 Ollama / LM Studio' },
+  custom:      { protocol: 'openai', baseUrl: '', model: '', label: '自定义 OpenAI 兼容' },
+};
+
 export async function runGeminiVisionOcr(rawBase64, mimeType, apiKey, model = 'gemini-2.5-flash') {
   const key = String(apiKey || '').trim();
   if (!key) throw new Error('Gemini API key is required');
   const mdl = String(model || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(mdl)}:generateContent`;
-  const prompt = [
-    'You are reading a thermal orienteering split receipt (SI / HuaRui / LeJia / Dongfangdaoer / EMIT).',
-    'Output ONLY clean plain text lines with NO markdown, NO code fences, NO extra commentary:',
-    '1) If a Start wall-clock time is printed (e.g. Start 09:30:00), output first line: START HH:MM:SS',
-    '2) Then one line per control in exact order:',
-    '   S 00:00',
-    '   1 (code) MM:SS   (or H:MM:SS if >= 1 hour; include BOTH cumulative and leg time if both are printed: e.g. 1 (31) 03:12 03:12)',
-    '   F HH:MM:SS',
-    'Be extremely accurate with every digit. Do not invent missing controls.',
-  ].join('\n');
 
   const resp = await fetch(endpoint, {
     method: 'POST',
@@ -103,7 +115,7 @@ export async function runGeminiVisionOcr(rawBase64, mimeType, apiKey, model = 'g
     body: JSON.stringify({
       contents: [{
         parts: [
-          { text: prompt },
+          { text: RECEIPT_OCR_PROMPT },
           { inline_data: { mime_type: mimeType || 'image/jpeg', data: rawBase64 } },
         ],
       }],
@@ -117,4 +129,54 @@ export async function runGeminiVisionOcr(rawBase64, mimeType, apiKey, model = 'g
   const txt = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('\n').trim();
   if (!txt) throw new Error('Gemini returned empty OCR text');
   return txt;
+}
+
+export async function runOpenAiVisionOcr(rawBase64, mimeType, { baseUrl, apiKey, model } = {}) {
+  let url = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!url) throw new Error('Base URL is required for OpenAI-compatible Vision OCR');
+  if (!/\/chat\/completions$/i.test(url)) url += '/chat/completions';
+  const mdl = String(model || '').trim();
+  if (!mdl) throw new Error('Model name is required');
+  const key = String(apiKey || '').trim();
+  const headers = { 'Content-Type': 'application/json' };
+  if (key) headers.Authorization = `Bearer ${key}`;
+
+  let resp;
+  try {
+    resp = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        model: mdl,
+        temperature: 0,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'text', text: RECEIPT_OCR_PROMPT },
+            { type: 'image_url', image_url: { url: `data:${mimeType || 'image/jpeg'};base64,${rawBase64}` } },
+          ],
+        }],
+      }),
+    });
+  } catch (err) {
+    throw new Error(`Network / CORS error calling ${url}. Switch to a CORS-friendly provider (e.g. Zhipu / OpenRouter / Gemini / local Ollama) or paste mobile OCR text. (${err.message || err})`);
+  }
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`Vision API HTTP ${resp.status}: ${errText.slice(0, 140)}`);
+  }
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content;
+  const txt = Array.isArray(content)
+    ? content.map(p => (typeof p === 'string' ? p : (p?.text || ''))).join('\n').trim()
+    : String(content || '').trim();
+  if (!txt) throw new Error('Vision API returned empty OCR text');
+  return txt;
+}
+
+export async function runAiVisionOcr(rawBase64, mimeType, cfg = {}) {
+  if (cfg.protocol === 'gemini') {
+    return runGeminiVisionOcr(rawBase64, mimeType, cfg.apiKey, cfg.model || 'gemini-2.5-flash');
+  }
+  return runOpenAiVisionOcr(rawBase64, mimeType, cfg);
 }

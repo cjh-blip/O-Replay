@@ -2,6 +2,21 @@
 
 版本口径：`MAJOR`（大版本大功能）· `MINOR`（小版本小功能）· `PATCH`（第三位修 bug / debug）。
 
+## v1.3.0 — 2026-12-28
+
+**第一性原理对抗性审计与重构：多模型 AI 识图、播放/导出能力彻底对齐与三项深层 bug 修复**：
+- **播放与导出完全对齐**（`src/index.html`、`src/js/app.js`、`src/js/ui/viewport.js`）：
+  - 底部播放倍速改为下拉 `1×–200×` + **任意自定义倍速**（`0.5×–1000×`），与导出视频同规格；
+  - 实时播放 `分段定机位` / `分段+入点` 共享导出放大上限 `liveZoomMax`，不受高倍速影响；手动缩放立即取消平滑过渡，绝不抢镜头；导出区新增「沿用播放设置」一键同步当前视角与倍速。
+- **多模型 AI 视觉识图**（`src/js/ui/receipt-ocr.js`、`src/index.html`、`src/js/app.js`）：
+  - 兼容 OpenAI-compatible 视觉接口与 Google Gemini 原生，内置一键预设：**智谱 GLM-4V**（免费额度）、**通义千问 Qwen-VL**、**硅基流动 SiliconFlow**、**OpenAI / 兼容中转**、**OpenRouter**、**Google Gemini**、**本地 Ollama / LM Studio** 及自定义 Base URL。
+- **人性化时间同步与实时预览**（`src/js/ui/importers.js`、`src/js/render/scene-renderer.js`）：
+  - 移除 `Δt` / 空状态 `无绝对时间` 等晦涩术语，改为「手表比打起点早按/晚按 N 秒」；微调偏移时地图实时渲染青色预览珠。
+- **对抗性审计修复 3 项真实 bug**：
+  - **安全**：`buildOfflineHtmlString()` 导出离线单文件时强制清空 `#inpGeminiKey` 与成绩条文本、隐藏配置面板，杜绝 API Key 误随 `.html` 分享泄露；
+  - **精度**：`buildRunnerLegs()` 优先采用官方成绩条 `receiptCumSec`，消除稀疏 GPS 采样造成的分段秒差；
+  - **数据完整性**：`realignAllGpxRunners()` 保留 `r._trimRange`，成绩条裁剪后再拖动图钉微调不会回弹复原多余轨迹。
+
 ## v1.2.0 — 2026-12-28
 
 **终点成绩条识图（OCR）、多口径 GPS 时间偏移统一与一键全点钉死**：

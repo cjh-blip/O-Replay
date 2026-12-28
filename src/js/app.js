@@ -31,10 +31,10 @@ import {
   importMapFile, importTrackFiles, importCourseFile, resetToBlank, runDpSnapOnRunners,
   setAlignMode, setAlignSubMode, resetGpxAlignment, nudgeGpxAlignment, updateAlignUi, handleDroppedFiles,
   parseAndLoadReceipt, syncReceiptClockOffset, autoEstimateReceiptOffset, applyReceiptAlignment,
-  renderReceiptTable, updateGpxClockInfo,
+  renderReceiptTable, updateGpxClockInfo, updateOffsetHintLabel, refreshReceiptPreviewPts,
 } from './ui/importers.js';
 import {
-  preprocessReceiptImage, runLocalTesseractOcr, runGeminiVisionOcr,
+  VISION_PROVIDERS, preprocessReceiptImage, runLocalTesseractOcr, runAiVisionOcr,
 } from './ui/receipt-ocr.js';
 
 const mapCanvas = document.getElementById('mapCanvas');
@@ -71,6 +71,11 @@ function tick(now) {
     updateHUD();
     refreshProfileCanvas();
   }
+  if (state._cancelLiveTrans) {
+    liveTransFrom = null;
+    liveTransTo = null;
+    state._cancelLiveTrans = false;
+  }
   if (lastViewMode !== state.viewMode) {
     lastViewMode = state.viewMode;
     liveShotKey = null;
@@ -93,11 +98,12 @@ function tick(now) {
     const rect = mapCanvas.getBoundingClientRect();
     if (p && p.legs?.length && rect.width > 40 && rect.height > 40) {
       const ordered = [p, ...vis.filter(r => r !== p)];
-      const sig = `${Math.round(rect.width)}x${Math.round(rect.height)}|${ordered.map(r => `${r.id}:${r.legs?.length || 0}`).join(',')}|${state.course.imgW}x${state.course.imgH}|${state.speed}`;
+      const zMax = Math.max(1.0, Math.min(6.0, state.liveZoomMax || 2.6));
+      const sig = `${Math.round(rect.width)}x${Math.round(rect.height)}|${ordered.map(r => `${r.id}:${r.legs?.length || 0}`).join(',')}|${state.course.imgW}x${state.course.imgH}|${zMax.toFixed(2)}`;
       if (sig !== livePlanSig || !liveShotPlan) {
         const rb = computeBounds(ordered, state.course, null);
         const rfz = Math.min(rect.width / Math.max(10, rb[2] - rb[0]), rect.height / Math.max(10, rb[3] - rb[1]));
-        liveShotPlan = buildLegShotPlan(ordered, state.course, rect.width, rect.height, rfz, 2.6, state.speed);
+        liveShotPlan = buildLegShotPlan(ordered, state.course, rect.width, rect.height, rfz, zMax, null);
         livePlanSig = sig;
       }
       const pt = getRunnerTimeAtGlobal(p, state.currentTime, state.selectedLegIdx, state.pkSyncMode);
@@ -201,6 +207,7 @@ function bindEvents() {
     applyI18n(state.lang);
     updateAlignUi();
     updateGpxClockInfo();
+    updateOffsetHintLabel();
     renderReceiptTable();
     refreshAllViews();
   });
@@ -244,11 +251,23 @@ function bindEvents() {
       ? `⏸ <span data-i18n="btn.pause">${t(state.lang, 'btn.pause')}</span>`
       : `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
   });
-  document.querySelectorAll('.spd-btn').forEach(b => {
-    b.addEventListener('click', () => {
-      state.speed = Number(b.dataset.spd);
-      document.querySelectorAll('.spd-btn').forEach(x => x.classList.toggle('active', x === b));
-    });
+  const setPlaybackSpeed = val => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n <= 0) return;
+    state.speed = Math.max(0.5, Math.min(1000, n));
+  };
+  document.getElementById('selPlaySpeed')?.addEventListener('change', e => {
+    const customInp = document.getElementById('inpPlaySpeedCustom');
+    if (e.target.value === 'custom') {
+      customInp?.classList.remove('hidden');
+      setPlaybackSpeed(customInp?.value || 60);
+    } else {
+      customInp?.classList.add('hidden');
+      setPlaybackSpeed(e.target.value);
+    }
+  });
+  document.getElementById('inpPlaySpeedCustom')?.addEventListener('input', e => {
+    setPlaybackSpeed(e.target.value);
   });
   document.getElementById('rngScrub').addEventListener('input', e => {
     const maxT = getGlobalMaxTime();
@@ -343,27 +362,54 @@ function bindEvents() {
   });
   document.getElementById('btnRunDpSnap').addEventListener('click', () => runDpSnapOnRunners());
 
-  // Receipt OCR & clock-offset sync
+  // Receipt OCR & clock-offset sync (multi-provider Vision OCR)
   let pendingOcrMode = 'local';
-  const savedKey = localStorage.getItem('oreplay_gemini_key') || '';
-  const savedMdl = localStorage.getItem('oreplay_gemini_model') || 'gemini-2.5-flash';
-  if (document.getElementById('inpGeminiKey')) document.getElementById('inpGeminiKey').value = savedKey;
-  if (document.getElementById('inpGeminiModel')) document.getElementById('inpGeminiModel').value = savedMdl;
+  const selProv = document.getElementById('selAiProvider');
+  const inpBase = document.getElementById('inpAiBaseUrl');
+  const inpKey = document.getElementById('inpGeminiKey');
+  const inpMdl = document.getElementById('inpGeminiModel');
 
+  const applyProviderUi = provKey => {
+    const preset = VISION_PROVIDERS[provKey] || VISION_PROVIDERS.custom;
+    if (inpBase) inpBase.classList.toggle('hidden', preset.protocol === 'gemini');
+  };
+  const savedProv = localStorage.getItem('oreplay_ai_provider') || (localStorage.getItem('oreplay_gemini_key') ? 'gemini' : 'zhipu');
+  const savedPreset = VISION_PROVIDERS[savedProv] || VISION_PROVIDERS.zhipu;
+  const savedBase = localStorage.getItem('oreplay_ai_baseurl') ?? savedPreset.baseUrl;
+  const savedKey = localStorage.getItem('oreplay_ai_key') || localStorage.getItem('oreplay_gemini_key') || '';
+  const savedMdl = localStorage.getItem('oreplay_ai_model') || savedPreset.model;
+  if (selProv) selProv.value = savedProv;
+  if (inpBase) inpBase.value = savedBase;
+  if (inpKey) inpKey.value = savedKey;
+  if (inpMdl) inpMdl.value = savedMdl;
+  applyProviderUi(savedProv);
+
+  selProv?.addEventListener('change', e => {
+    const pk = e.target.value;
+    const preset = VISION_PROVIDERS[pk] || VISION_PROVIDERS.custom;
+    if (inpBase) inpBase.value = preset.baseUrl;
+    if (inpMdl && preset.model) inpMdl.value = preset.model;
+    applyProviderUi(pk);
+  });
   document.getElementById('btnToggleGeminiKey')?.addEventListener('click', () => {
     document.getElementById('geminiKeyBox')?.classList.toggle('hidden');
   });
   document.getElementById('btnSaveGeminiKey')?.addEventListener('click', () => {
-    const k = document.getElementById('inpGeminiKey')?.value.trim() || '';
-    const m = document.getElementById('inpGeminiModel')?.value.trim() || 'gemini-2.5-flash';
-    localStorage.setItem('oreplay_gemini_key', k);
-    localStorage.setItem('oreplay_gemini_model', m);
+    const pk = selProv?.value || 'zhipu';
+    const b = inpBase?.value.trim() || '';
+    const k = inpKey?.value.trim() || '';
+    const m = inpMdl?.value.trim() || '';
+    localStorage.setItem('oreplay_ai_provider', pk);
+    localStorage.setItem('oreplay_ai_baseurl', b);
+    localStorage.setItem('oreplay_ai_key', k);
+    localStorage.setItem('oreplay_ai_model', m);
     document.getElementById('geminiKeyBox')?.classList.add('hidden');
-    showToast(state.lang === 'en' ? 'Gemini key saved locally' : '已保存到本地浏览器');
+    showToast(state.lang === 'en' ? 'AI OCR settings saved locally' : '已保存到本地浏览器');
   });
   document.getElementById('btnClearGeminiKey')?.addEventListener('click', () => {
+    localStorage.removeItem('oreplay_ai_key');
     localStorage.removeItem('oreplay_gemini_key');
-    if (document.getElementById('inpGeminiKey')) document.getElementById('inpGeminiKey').value = '';
+    if (inpKey) inpKey.value = '';
     showToast(state.lang === 'en' ? 'Key cleared' : '已清除本地 Key');
   });
   document.getElementById('btnOcrLocal')?.addEventListener('click', () => {
@@ -371,13 +417,14 @@ function bindEvents() {
     document.getElementById('fileReceiptInput')?.click();
   });
   document.getElementById('btnOcrGemini')?.addEventListener('click', () => {
-    const k = document.getElementById('inpGeminiKey')?.value.trim() || localStorage.getItem('oreplay_gemini_key') || '';
-    if (!k) {
+    const pk = selProv?.value || 'zhipu';
+    const k = inpKey?.value.trim() || localStorage.getItem('oreplay_ai_key') || localStorage.getItem('oreplay_gemini_key') || '';
+    if (!k && pk !== 'ollama') {
       document.getElementById('geminiKeyBox')?.classList.remove('hidden');
-      showToast(state.lang === 'en' ? 'Enter Gemini API key first' : '请先填写 Gemini API Key（或使用免费本地识图）');
+      showToast(state.lang === 'en' ? 'Configure AI Vision key first (or use Local OCR)' : '请先填写 AI 视觉模型 Key（支持智谱/千问/硅基/OpenAI/Gemini/Ollama）');
       return;
     }
-    pendingOcrMode = 'gemini';
+    pendingOcrMode = 'ai';
     document.getElementById('fileReceiptInput')?.click();
   });
   document.getElementById('fileReceiptInput')?.addEventListener('change', async e => {
@@ -388,11 +435,17 @@ function bindEvents() {
       setStatus('receiptStatus', state.lang === 'en' ? 'Preprocessing receipt image...' : '正在增强热敏纸对比度...');
       const prep = await preprocessReceiptImage(file);
       let txt = '';
-      if (pendingOcrMode === 'gemini') {
-        const key = document.getElementById('inpGeminiKey')?.value.trim() || localStorage.getItem('oreplay_gemini_key') || '';
-        const mdl = document.getElementById('inpGeminiModel')?.value.trim() || localStorage.getItem('oreplay_gemini_model') || 'gemini-2.5-flash';
-        setStatus('receiptStatus', state.lang === 'en' ? 'Running Gemini Vision OCR...' : '正在调用 Gemini 视觉识图...');
-        txt = await runGeminiVisionOcr(prep.rawBase64, prep.mimeType, key, mdl);
+      if (pendingOcrMode === 'ai') {
+        const pk = selProv?.value || 'zhipu';
+        const preset = VISION_PROVIDERS[pk] || VISION_PROVIDERS.custom;
+        const cfg = {
+          protocol: preset.protocol,
+          baseUrl: inpBase?.value.trim() || preset.baseUrl,
+          apiKey: inpKey?.value.trim() || localStorage.getItem('oreplay_ai_key') || localStorage.getItem('oreplay_gemini_key') || '',
+          model: inpMdl?.value.trim() || preset.model,
+        };
+        setStatus('receiptStatus', state.lang === 'en' ? `Running AI OCR (${cfg.model})...` : `正在调用 ${cfg.model} 识图...`);
+        txt = await runAiVisionOcr(prep.rawBase64, prep.mimeType, cfg);
       } else {
         txt = await runLocalTesseractOcr(prep.processedDataUrl, msg => setStatus('receiptStatus', `OCR: ${msg}`));
       }
@@ -414,8 +467,14 @@ function bindEvents() {
     const next = (Number(inp?.value) || 0) + delta;
     state.receiptTimeOffset = next;
     if (inp) inp.value = String(next);
+    updateOffsetHintLabel();
+    refreshReceiptPreviewPts();
   };
-  document.getElementById('inpTimeOffset')?.addEventListener('input', e => { state.receiptTimeOffset = Number(e.target.value) || 0; });
+  document.getElementById('inpTimeOffset')?.addEventListener('input', e => {
+    state.receiptTimeOffset = Number(e.target.value) || 0;
+    updateOffsetHintLabel();
+    refreshReceiptPreviewPts();
+  });
   document.getElementById('btnOffM10')?.addEventListener('click', () => nudgeOff(-10));
   document.getElementById('btnOffM1')?.addEventListener('click', () => nudgeOff(-1));
   document.getElementById('btnOffP1')?.addEventListener('click', () => nudgeOff(1));
@@ -450,7 +509,30 @@ function bindEvents() {
     document.getElementById(id)?.addEventListener('change', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
   });
   document.getElementById('inpVidSpeedCustom')?.addEventListener('input', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
-  document.getElementById('rngVidZoom')?.addEventListener('input', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
+  document.getElementById('rngVidZoom')?.addEventListener('input', e => {
+    state.liveZoomMax = Number(e.target.value) || 2.6;
+    updateVideoMetaAndPreview(mapImg, mapCanvas);
+  });
+  document.getElementById('btnSyncExportFromPlay')?.addEventListener('click', () => {
+    const camSel = document.getElementById('selVidCam');
+    if (camSel && ['full', 'leg_fixed', 'leg_approach', 'follow'].includes(state.viewMode)) {
+      camSel.value = state.viewMode;
+    }
+    const spdSel = document.getElementById('selVidSpeed');
+    const spdCustom = document.getElementById('inpVidSpeedCustom');
+    if (spdSel) {
+      const optMatch = Array.from(spdSel.options).some(o => o.value === String(state.speed));
+      if (optMatch) {
+        spdSel.value = String(state.speed);
+        spdCustom?.classList.add('hidden');
+      } else {
+        spdSel.value = 'custom';
+        if (spdCustom) { spdCustom.value = String(state.speed); spdCustom.classList.remove('hidden'); }
+      }
+    }
+    updateVideoMetaAndPreview(mapImg, mapCanvas);
+    showToast(state.lang === 'en' ? 'Synced camera & speed from playback' : '已同步当前播放视角与倍速');
+  });
   document.getElementById('btnSyncVidZoom')?.addEventListener('click', () => {
     syncZoomFromMainMap(mapCanvas);
     updateVideoMetaAndPreview(mapImg, mapCanvas);
@@ -579,6 +661,12 @@ window.__OREPLAY__ = {
   syncReceiptClockOffset: () => syncReceiptClockOffset(),
   autoEstimateReceiptOffset: () => autoEstimateReceiptOffset(),
   applyReceiptAlignment: () => applyReceiptAlignment(),
+  realignAllGpxRunners: opts => realignAllGpxRunners(opts),
+  refreshReceiptPreviewPts: () => refreshReceiptPreviewPts(),
+  setPlaybackSpeed: v => {
+    const n = Number(v);
+    if (Number.isFinite(n) && n > 0) state.speed = Math.max(0.5, Math.min(1000, n));
+  },
 };
 
 // Boot

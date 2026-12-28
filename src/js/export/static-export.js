@@ -107,17 +107,25 @@ export async function buildOfflineHtmlString(currentMapDataUrl) {
     schema: 'O-Replay.bundle.v1',
     course: { ...state.course },
     runners: state.runners.map(r => {
-      const { _hRef, _gpxRaw, ...clean } = r;
+      const { _hRef, _gpxRaw, _trimRange, ...clean } = r;
       return clean;
     }),
   };
 
-  // Clone DOM and clear transient UI states (open modals, toasts) before serializing
+  // Clone DOM and clear transient UI states & sensitive API key inputs before serializing
   const clone = document.documentElement.cloneNode(true);
   clone.querySelector('#exportModal')?.classList.add('hidden');
   clone.querySelector('#toast')?.classList.add('hidden');
   clone.querySelector('#pickBanner')?.classList.add('hidden');
-  clone.querySelectorAll('#legsTbody, #pkTbody, #pkThead, #pkRosterList, #insightsList, #anchorList').forEach(el => {
+  clone.querySelector('#alignToolbar')?.classList.add('hidden');
+  clone.querySelector('#noMapBanner')?.classList.add('hidden');
+  clone.querySelector('#dropOverlay')?.classList.add('hidden');
+  clone.querySelector('#geminiKeyBox')?.classList.add('hidden');
+  const keyInp = clone.querySelector('#inpGeminiKey');
+  if (keyInp) { keyInp.value = ''; keyInp.removeAttribute('value'); }
+  const recTa = clone.querySelector('#txtReceiptInput');
+  if (recTa) { recTa.value = ''; recTa.textContent = ''; }
+  clone.querySelectorAll('#legsTbody, #pkTbody, #pkThead, #pkRosterList, #insightsList, #anchorList, #receiptTableWrap').forEach(el => {
     el.innerHTML = '';
   });
 

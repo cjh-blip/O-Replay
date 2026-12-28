@@ -45,6 +45,8 @@ export const state = {
   camY: 1024,
   zoom: 0.4,
   followZoom: 1.0,
+  liveZoomMax: 2.6,
+  _cancelLiveTrans: false,
   targetCamX: null,
   targetCamY: null,
   targetZoom: null,
@@ -63,6 +65,7 @@ export const state = {
   receiptStartClock: '',
   receiptTimeOffset: 0,
   receiptTrimToRace: true,
+  receiptPreviewPts: [], // [{ id, x, y }] cyan beads previewing clock offset on map
   mapSrc: '',
   imgLoaded: false,
   videoExportActive: false,

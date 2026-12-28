@@ -156,11 +156,20 @@
           <div class="transport-row">
             <button id="btnPlayPause" class="btn-play" type="button">▶ <span data-i18n="btn.play">播放</span></button>
             <div class="speed-group">
-              <button class="spd-btn" data-spd="1" type="button">1×</button>
-              <button class="spd-btn" data-spd="10" type="button">10×</button>
-              <button class="spd-btn active" data-spd="20" type="button">20×</button>
-              <button class="spd-btn" data-spd="40" type="button">40×</button>
-              <button class="spd-btn" data-spd="100" type="button">100×</button>
+              <select id="selPlaySpeed" class="ctrl-select play-spd-sel" title="Playback Speed">
+                <option value="1">1×</option>
+                <option value="2">2×</option>
+                <option value="5">5×</option>
+                <option value="10">10×</option>
+                <option value="20" selected>20×</option>
+                <option value="30">30×</option>
+                <option value="40">40×</option>
+                <option value="60">60×</option>
+                <option value="100">100×</option>
+                <option value="200">200×</option>
+                <option value="custom" data-i18n="vid.speedCustom">自定义</option>
+              </select>
+              <input id="inpPlaySpeedCustom" class="ctrl-input mono play-spd-custom hidden" type="number" min="0.5" max="1000" step="1" value="60" placeholder="×" />
             </div>
             <span id="timeCur" class="mono time-read">00:00</span>
             <input id="rngScrub" class="scrub-slider" type="range" min="0" max="1000" value="0" />
@@ -317,8 +326,19 @@
                 <button id="btnToggleGeminiKey" class="btn-outline-sm" type="button" data-i18n="rec.keyBtn">Key</button>
               </div>
               <div id="geminiKeyBox" class="key-box hidden">
-                <input id="inpGeminiKey" class="ctrl-input" type="password" placeholder="Gemini API Key (saved locally)" />
-                <input id="inpGeminiModel" class="ctrl-input" type="text" value="gemini-2.5-flash" placeholder="model" />
+                <select id="selAiProvider" class="ctrl-select full-w">
+                  <option value="zhipu">智谱 GLM-4V (免费额度)</option>
+                  <option value="qwen">通义千问 Qwen-VL</option>
+                  <option value="siliconflow">硅基流动 SiliconFlow</option>
+                  <option value="openai">OpenAI / 兼容中转</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="gemini">Google Gemini 原生</option>
+                  <option value="ollama">本地 Ollama / LM Studio</option>
+                  <option value="custom">自定义 OpenAI 兼容</option>
+                </select>
+                <input id="inpAiBaseUrl" class="ctrl-input mono" type="text" placeholder="Base URL (e.g. https://.../v1)" />
+                <input id="inpGeminiKey" class="ctrl-input" type="password" placeholder="API Key (saved locally only)" />
+                <input id="inpGeminiModel" class="ctrl-input mono" type="text" value="glm-4v-flash" placeholder="model" />
                 <div class="anchor-ctrl-row">
                   <button id="btnSaveGeminiKey" class="btn-primary-sm" type="button" data-i18n="rec.saveKey">保存</button>
                   <button id="btnClearGeminiKey" class="btn-outline-sm" type="button" data-i18n="rec.clearKey">清除</button>
@@ -337,20 +357,20 @@
               <div id="receiptTableWrap" class="receipt-table-wrap"></div>
 
               <div class="clock-sync-box">
-                <div id="gpxClockInfo" class="fit-info">GPX 首点时刻：--</div>
+                <div id="gpxClockInfo" class="fit-info">导入 GPX 后自动读取手表开始时间</div>
                 <div class="anchor-ctrl-row">
-                  <input id="inpStartClock" class="ctrl-input mono" type="text" placeholder="起跑 09:30:00" style="width:110px" />
-                  <button id="btnSyncClockOffset" class="btn-outline-sm" type="button" data-i18n="rec.syncBtn">算偏移</button>
-                  <button id="btnAutoOffset" class="btn-outline-sm" type="button" data-i18n="rec.autoBtn">自动反推</button>
+                  <input id="inpStartClock" class="ctrl-input mono" type="text" placeholder="成绩条起跑 09:30:00" style="flex:1;min-width:110px" />
+                  <button id="btnSyncClockOffset" class="btn-outline-sm" type="button" data-i18n="rec.syncBtn">按起跑对齐</button>
+                  <button id="btnAutoOffset" class="btn-outline-sm" type="button" data-i18n="rec.autoBtn">自动匹配起跑</button>
                 </div>
                 <div class="offset-row">
-                  <span class="field-lbl">Δt (s)</span>
-                  <input id="inpTimeOffset" class="ctrl-input mono" type="number" step="1" value="0" style="width:68px" />
-                  <button id="btnOffM10" class="btn-nudge" type="button">-10</button>
-                  <button id="btnOffM1" class="btn-nudge" type="button">-1</button>
-                  <button id="btnOffP1" class="btn-nudge" type="button">+1</button>
-                  <button id="btnOffP10" class="btn-nudge" type="button">+10</button>
+                  <input id="inpTimeOffset" class="ctrl-input mono" type="number" step="1" value="0" style="width:62px" title="Offset seconds (positive = watch started early)" />
+                  <button id="btnOffM10" class="btn-nudge" type="button">-10s</button>
+                  <button id="btnOffM1" class="btn-nudge" type="button">-1s</button>
+                  <button id="btnOffP1" class="btn-nudge" type="button">+1s</button>
+                  <button id="btnOffP10" class="btn-nudge" type="button">+10s</button>
                 </div>
+                <div id="offsetHumanHint" class="offset-human-hint">手表与起跑时刻一致</div>
                 <label class="chk-line">
                   <input id="chkTrimToRace" type="checkbox" checked />
                   <span data-i18n="rec.trimChk">裁剪起跑前与终点后多余轨迹</span>
@@ -407,7 +427,7 @@
             <div class="box-section video-card">
               <div class="box-title video-card-title">
                 <span data-i18n="vid.title">一键导出轨迹视频 (MP4)</span>
-                <span class="pill-offline" data-i18n="vid.badge">纯离线录制 · Camera v2.1</span>
+                <button id="btnSyncExportFromPlay" class="btn-chip" type="button" data-i18n="vid.syncPlay">沿用播放设置</button>
               </div>
 
               <div class="form-grid-2">

@@ -30,6 +30,7 @@ import {
   estimateOffsetFromCourse,
   buildSplitLockedAnchors,
 } from '../src/js/core/splits-receipt.js';
+import { VISION_PROVIDERS } from '../src/js/ui/receipt-ocr.js';
 import { escapeHtml, sanitizeColor, isSafeImageSrc } from '../src/js/ui/dom-utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -457,6 +458,30 @@ test('buildSplitLockedAnchors + piecewise applyGpxAlignment lock every control a
     const pt = aligned.track[locked.matchedControls[k].idx];
     assert.ok(Math.hypot(pt[0] - controls[k].x, pt[1] - controls[k].y) <= 0.15);
   }
+});
+
+// 16. Audit regression: exact receiptCumSec leg timing + multi-provider Vision OCR presets
+test('buildRunnerLegs honors exact receiptCumSec & VISION_PROVIDERS covers OpenAI-compatible + Gemini', () => {
+  const trk = [
+    [0, 0, 0, 0, 2.5, 0, 0, 0, 0],
+    [100, 0, 94, 100, 2.5, 0, 0, 0, 0],   // GPX sample drifted 4s from official punch (90s)
+    [220, 0, 211, 220, 2.5, 0, 0, 0, 0],  // GPX sample drifted 1s from official punch (210s)
+  ];
+  const ctrls = [
+    { id: 'S', x: 0, y: 0, idx: 0, receiptCumSec: 0 },
+    { id: '1', x: 100, y: 0, idx: 1, receiptCumSec: 90 },
+    { id: 'F', x: 220, y: 0, idx: 2, receiptCumSec: 210 },
+  ];
+  const legs = buildRunnerLegs(trk, ctrls, 1.0);
+  assert.equal(legs.length, 2);
+  assert.equal(legs[0].dt, 90);
+  assert.equal(legs[1].dt, 120);
+
+  for (const k of ['zhipu', 'qwen', 'siliconflow', 'openai', 'openrouter', 'gemini', 'ollama', 'custom']) {
+    assert.ok(VISION_PROVIDERS[k], `Missing Vision OCR provider preset: ${k}`);
+  }
+  assert.equal(VISION_PROVIDERS.gemini.protocol, 'gemini');
+  assert.equal(VISION_PROVIDERS.zhipu.protocol, 'openai');
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

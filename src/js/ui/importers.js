@@ -39,16 +39,68 @@ export function updateGpxClockInfo() {
   const el = document.getElementById('gpxClockInfo');
   if (!el) return;
   const p = getPrimaryRunner();
-  const ms = p?._gpxRaw?.startTimeMs;
+  if (!p || p.source !== 'gpx' || !p._gpxRaw) {
+    el.textContent = state.lang === 'en'
+      ? 'Import GPX to read watch start clock'
+      : '导入 GPX 后自动读取手表开始时间';
+    return;
+  }
+  const ms = p._gpxRaw.startTimeMs;
   if (Number.isFinite(ms)) {
     el.textContent = state.lang === 'en'
-      ? `GPX start clock: ${formatClockHms(ms)}`
-      : `GPX 首点时刻：${formatClockHms(ms)}`;
+      ? `Watch started: ${formatClockHms(ms)}`
+      : `手表开始记录：${formatClockHms(ms)}`;
   } else {
     el.textContent = state.lang === 'en'
-      ? 'GPX start clock: --'
-      : 'GPX 首点时刻：无绝对时间';
+      ? 'No clock in GPX — use Auto Match'
+      : '该 GPX 未含时钟，请用「自动匹配起跑」';
   }
+}
+
+export function updateOffsetHintLabel() {
+  const el = document.getElementById('offsetHumanHint');
+  if (!el) return;
+  const off = Math.round(Number(state.receiptTimeOffset) || 0);
+  if (off > 0) {
+    el.textContent = state.lang === 'en'
+      ? `Watch started ${off}s early`
+      : `手表比打起点早按了 ${off} 秒`;
+  } else if (off < 0) {
+    el.textContent = state.lang === 'en'
+      ? `Watch started ${-off}s late`
+      : `手表比打起点晚按了 ${-off} 秒`;
+  } else {
+    el.textContent = state.lang === 'en'
+      ? 'Watch matches start'
+      : '手表与起跑时刻一致';
+  }
+}
+
+export function refreshReceiptPreviewPts() {
+  const p = getPrimaryRunner();
+  const rows = state.receiptRows || [];
+  if (!p || p.source !== 'gpx' || !p._gpxRaw || !p.track?.length || rows.length < 2) {
+    state.receiptPreviewPts = [];
+    return;
+  }
+  const gpx = p._gpxRaw;
+  const baseIdx = p._trimRange ? p._trimRange.startIdx : 0;
+  const trk = p.track;
+  const off = Number(state.receiptTimeOffset) || 0;
+  const pts = [];
+  for (let k = 0; k < rows.length; k++) {
+    const targetT = rows[k].cumSec + off;
+    let bestI = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < gpx.ts.length; i++) {
+      const d = Math.abs(gpx.ts[i] - targetT);
+      if (d < bestD) { bestD = d; bestI = i; }
+      else if (gpx.ts[i] > targetT && d > bestD) break;
+    }
+    const ti = Math.max(0, Math.min(trk.length - 1, bestI - baseIdx));
+    if (trk[ti]) pts.push({ id: rows[k].id, x: trk[ti][0], y: trk[ti][1] });
+  }
+  state.receiptPreviewPts = pts;
 }
 
 export function renderReceiptTable() {
@@ -130,11 +182,13 @@ export function syncReceiptClockOffset() {
   state.receiptTimeOffset = res.offsetSec;
   const offInp = document.getElementById('inpTimeOffset');
   if (offInp) offInp.value = String(res.offsetSec);
+  updateOffsetHintLabel();
+  refreshReceiptPreviewPts();
   setStatus(
     'receiptStatus',
     state.lang === 'en'
-      ? `Synced start clock ${startClockStr} vs GPX ${res.gpxStartClockStr} → Δt = ${res.offsetSec >= 0 ? '+' : ''}${res.offsetSec}s`
-      : `已按起跑时刻 ${startClockStr} 与 GPX 首点 ${res.gpxStartClockStr} 算出偏移 Δt = ${res.offsetSec >= 0 ? '+' : ''}${res.offsetSec}s`
+      ? `Synced start ${startClockStr} vs watch ${res.gpxStartClockStr} (${res.offsetSec >= 0 ? `started ${res.offsetSec}s early` : `started ${-res.offsetSec}s late`})`
+      : `已按起跑 ${startClockStr} 与手表 ${res.gpxStartClockStr} 对齐（${res.offsetSec >= 0 ? `早按 ${res.offsetSec}s` : `晚按 ${-res.offsetSec}s`}）`
   );
   return res;
 }
@@ -162,6 +216,9 @@ export function parseAndLoadReceipt(rawText, mode = 'auto') {
   const p = getPrimaryRunner();
   if (parsed.startClockStr && Number.isFinite(p?._gpxRaw?.startTimeMs)) {
     syncReceiptClockOffset();
+  } else {
+    updateOffsetHintLabel();
+    refreshReceiptPreviewPts();
   }
   return parsed;
 }
@@ -187,11 +244,13 @@ export function autoEstimateReceiptOffset() {
     state.receiptTimeOffset = est.offsetSec;
     const offInp = document.getElementById('inpTimeOffset');
     if (offInp) offInp.value = String(est.offsetSec);
+    updateOffsetHintLabel();
+    refreshReceiptPreviewPts();
     setStatus(
       'receiptStatus',
       state.lang === 'en'
-        ? `Auto offset Δt = ${est.offsetSec >= 0 ? '+' : ''}${est.offsetSec}s (mean err ${est.meanErrPx} px)`
-        : `已自动反推偏移 Δt = ${est.offsetSec >= 0 ? '+' : ''}${est.offsetSec}s（平均误差 ${est.meanErrPx} px）`
+        ? `Auto matched offset: ${est.offsetSec >= 0 ? `watch started ${est.offsetSec}s early` : `watch started ${-est.offsetSec}s late`} (mean err ${est.meanErrPx} px)`
+        : `已自动匹配起跑：${est.offsetSec >= 0 ? `手表早按 ${est.offsetSec}s` : `手表晚按 ${-est.offsetSec}s`}（平均误差 ${est.meanErrPx} px）`
     );
     return est;
   } catch (err) {
@@ -251,6 +310,9 @@ export function applyReceiptAlignment() {
         idx: Math.max(0, Math.min(finalTrack.length - 1, c.idx - sI)),
         t: state.receiptRows[k].cumSec,
       }));
+      p._trimRange = { startIdx: sI, endIdx: eI };
+    } else {
+      p._trimRange = null;
     }
 
     p.track = finalTrack;
@@ -260,6 +322,7 @@ export function applyReceiptAlignment() {
     p.meta = computeTrackStats(finalTrack);
     state.course.controls = finalControls.map(c => ({ ...c }));
     state.draftControls = [];
+    state.receiptPreviewPts = [];
     state.alignMode = false;
     state.currentTime = 0;
     state.playing = false;
@@ -340,6 +403,9 @@ export function setAlignMode(enabled) {
 export function resetGpxAlignment(mapCanvas) {
   const firstGpx = state.runners.find(r => r.source === 'gpx' && r._gpxRaw);
   if (!firstGpx) return;
+  for (const r of state.runners) {
+    if (r._trimRange) r._trimRange = null;
+  }
   state.customAnchors = createDefaultAlignPins(firstGpx._gpxRaw, state.course.imgW, state.course.imgH);
   state.anchorsNeedMapRefit = !state.imgLoaded;
   realignAllGpxRunners({ fast: false });
@@ -428,7 +494,9 @@ export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   if (recTbl) recTbl.innerHTML = '';
   const recStat = document.getElementById('receiptStatus');
   if (recStat) recStat.textContent = '';
+  state.receiptPreviewPts = [];
   updateGpxClockInfo();
+  updateOffsetHintLabel();
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;
@@ -476,16 +544,33 @@ export function realignAllGpxRunners(opts = {}) {
   let lastRes = null;
   for (const r of gpxRunners) {
     const res = applyGpxAlignment(r._gpxRaw, state.customAnchors, state.course.imgW, state.course.imgH, dual);
-    r.track = res.track;
+    if (r._trimRange) {
+      const sI = Math.max(0, Math.min(res.track.length - 1, r._trimRange.startIdx));
+      const eI = Math.max(sI, Math.min(res.track.length - 1, r._trimRange.endIdx));
+      const t0 = res.track[sI][2];
+      const d0 = res.track[sI][3];
+      r.track = res.track.slice(sI, eI + 1).map(pt => [
+        pt[0], pt[1],
+        Math.round((pt[2] - t0) * 10) / 10,
+        Math.round((pt[3] - d0) * 10) / 10,
+        pt[4], pt[5], pt[6], pt[7], pt[8],
+      ]);
+    } else {
+      r.track = res.track;
+    }
     if (!fast) {
-      r.slowZones = detectSlowZones(res.track, res.scalePxPerM);
-      r.meta = computeTrackStats(res.track);
+      r.slowZones = detectSlowZones(r.track, res.scalePxPerM);
+      r.meta = computeTrackStats(r.track);
       if (r.controls?.length >= 2) {
-        try {
-          const snap = snapControlsToTrackDP(r.controls, r.track);
-          r.controls = snap.matchedControls;
+        if (r._trimRange) {
           r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
-        } catch (_) {}
+        } else {
+          try {
+            const snap = snapControlsToTrackDP(r.controls, r.track);
+            r.controls = snap.matchedControls;
+            r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
+          } catch (_) {}
+        }
       }
     }
     lastRes = res;
@@ -725,7 +810,9 @@ export function resetToBlank() {
   if (recTbl) recTbl.innerHTML = '';
   const recStat = document.getElementById('receiptStatus');
   if (recStat) recStat.textContent = '';
+  state.receiptPreviewPts = [];
   updateGpxClockInfo();
+  updateOffsetHintLabel();
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;

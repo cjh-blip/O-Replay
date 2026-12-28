@@ -114,13 +114,19 @@ window.addEventListener('load', () => {
       api.state.runners[0].tag = origTag;
       api.renderPkPanel();
 
-      // Verify offline HTML packer inlines CSS/JS & updates map src cleanly (parse as DOM so JS source literals don't false-match)
+      // Verify offline HTML packer inlines CSS/JS, updates map src & SCRUBS API key
+      const secretVal = 'SECRET_' + 'TEST_KEY_NO_LEAK';
+      const keyField = document.getElementById('inpGeminiKey');
+      if (keyField) keyField.value = secretVal;
       const packed = await api.buildOfflineHtmlString('data:image/jpeg;base64,TESTMARKER123');
+      if (keyField) keyField.value = '';
       const pdoc = new DOMParser().parseFromString(packed.html, 'text/html');
       const packedOk = !pdoc.querySelector('link[href="assets/app.css"]') &&
                        !pdoc.querySelector('script[src="assets/bundle.js"]') &&
                        !!pdoc.querySelector('style') &&
                        !!pdoc.querySelector('#__OREPLAY_EMBED__') &&
+                       !packed.html.includes(secretVal) &&
+                       !pdoc.querySelector('#inpGeminiKey')?.getAttribute('value') &&
                        (pdoc.querySelector('#__OREPLAY_MAP_SRC__')?.textContent || '').includes('TESTMARKER123');
       const packedDiag = {
         hasLink: !!pdoc.querySelector('link[href="assets/app.css"]'),
@@ -233,12 +239,27 @@ window.addEventListener('load', () => {
       ];
       const recLocked = api.applyReceiptAlignment();
       const recP = api.state.runners[0];
+      const trimmedLen = recP.track.length;
+      api.realignAllGpxRunners({ fast: false });
+      const trimPreservedAfterRealign = recP.track.length === trimmedLen && recP.track[0][2] === 0;
       const receiptAlignOk =
         recLocked === true &&
         api.state.receiptTimeOffset === 20 &&
         recP.legs.length === 3 &&
         recP.track[0][2] === 0 &&
-        Math.abs(recP.track[recP.track.length - 1][2] - 480) < 1;
+        Math.abs(recP.track[recP.track.length - 1][2] - 480) < 1 &&
+        trimPreservedAfterRealign;
+
+      // Test custom playback speed multiplier (150x)
+      const playSpdSel = document.getElementById('selPlaySpeed');
+      const playSpdCustom = document.getElementById('inpPlaySpeedCustom');
+      playSpdSel.value = 'custom';
+      playSpdSel.dispatchEvent(new Event('change'));
+      playSpdCustom.value = '150';
+      playSpdCustom.dispatchEvent(new Event('input'));
+      const customPlaySpeedOk = api.state.speed === 150 && !playSpdCustom.classList.contains('hidden');
+      playSpdSel.value = '20';
+      playSpdSel.dispatchEvent(new Event('change'));
 
       // Restore Qingshiling demo & test Follow zoom + live Camera v2.1 modes
       await api.loadQingshilingDemo();
@@ -274,6 +295,7 @@ window.addEventListener('load', () => {
         grabModeOk,
         doneOk,
         receiptAlignOk,
+        customPlaySpeedOk,
         followZoomOk,
         legFixedOk,
         legApproachOk,
@@ -389,6 +411,7 @@ window.addEventListener('load', () => {
         assert rep['grabModeOk'], f'grabMode toggle failed: {rep}'
         assert rep['doneOk'], f'btnAlignDone exit failed: {rep}'
         assert rep['receiptAlignOk'], f'receipt alignment workflow failed: {rep}'
+        assert rep['customPlaySpeedOk'], f'custom playback speed failed: {rep}'
         assert rep['followZoomOk'], f'follow mode zoom failed: {rep}'
         assert rep['legFixedOk'] and rep['legApproachOk'], f'live tripod camera modes failed: {rep}'
         print('PASS  web E2E report:', rep)

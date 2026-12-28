@@ -81,6 +81,7 @@ export function zoomViewportBy(mapCanvas, factor, anchorClientX = null, anchorCl
   state.targetCamX = null;
   state.targetCamY = null;
   state.targetZoom = null;
+  state._cancelLiveTrans = true;
 }
 
 export function drawMap(mapCanvas, mapCtx, mapImg) {

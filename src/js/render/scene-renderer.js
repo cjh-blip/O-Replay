@@ -381,7 +381,31 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     }
   }
 
-  // 8. Draggable alignment pins (only in alignMode)
+  // 8. Receipt offset preview beads (cyan dots updating live as user nudges offset)
+  if (!isCleanStatic && state.receiptPreviewPts?.length) {
+    const px = 1 / Math.max(0.08, state.zoom || 1);
+    ctx.save();
+    for (const bp of state.receiptPreviewPts) {
+      ctx.beginPath();
+      ctx.arc(bp.x, bp.y, 7 * px, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(6, 182, 212, 0.92)';
+      ctx.fill();
+      ctx.lineWidth = 2 * px;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.font = `700 ${10 * px}px ui-monospace, Consolas, monospace`;
+      ctx.fillStyle = '#0e7490';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 3 * px;
+      ctx.strokeText(String(bp.id || ''), bp.x, bp.y - 9 * px);
+      ctx.fillText(String(bp.id || ''), bp.x, bp.y - 9 * px);
+    }
+    ctx.restore();
+  }
+
+  // 9. Draggable alignment pins (only in alignMode)
   if (!isCleanStatic && state.alignMode && state.customAnchors?.length) {
     drawAlignPins(ctx, state);
   }

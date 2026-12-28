@@ -34,7 +34,8 @@ export function buildRunnerLegs(track, matchedControls, scalePxPerM = 1.0) {
     const c1 = matchedControls[k], c2 = matchedControls[k + 1];
     const i1 = Math.max(0, Math.min(track.length - 1, c1.idx));
     const i2 = Math.max(i1, Math.min(track.length - 1, c2.idx));
-    const t1 = track[i1][2], t2 = track[i2][2];
+    const t1 = Number.isFinite(c1.receiptCumSec) ? c1.receiptCumSec : track[i1][2];
+    const t2 = Number.isFinite(c2.receiptCumSec) ? c2.receiptCumSec : track[i2][2];
     const dt = Math.max(0.1, t2 - t1);
     const actD = Math.max(0, track[i2][3] - track[i1][3]);
     const strD = Math.hypot(c2.x - c1.x, c2.y - c1.y) / sc;
