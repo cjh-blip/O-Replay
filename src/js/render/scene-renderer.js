@@ -129,7 +129,7 @@ export function drawCourseOverprint(ctx, course, scalePxPerM, overprintScale = 1
   ctx.restore();
 }
 
-function drawRunnerArrow(ctx, x, y, heading, color, tag, showTag, us, arrowScale) {
+function drawRunnerArrow(ctx, x, y, heading, color, us, arrowScale) {
   const s = us * arrowScale;
   ctx.save();
   ctx.translate(x, y);
@@ -150,27 +150,100 @@ function drawRunnerArrow(ctx, x, y, heading, color, tag, showTag, us, arrowScale
   ctx.lineJoin = 'round';
   ctx.stroke();
   ctx.restore();
+}
 
-  if (showTag && tag) {
-    ctx.save();
-    const fs = Math.round(14 * s);
-    ctx.font = `800 ${fs}px system-ui, "Microsoft YaHei", sans-serif`;
+function rectOverlapArea(a, b, pad) {
+  const ix = Math.min(a.x + a.w + pad, b.x + b.w) - Math.max(a.x - pad, b.x);
+  const iy = Math.min(a.y + a.h + pad, b.y + b.h) - Math.max(a.y - pad, b.y);
+  return (ix > 0 && iy > 0) ? ix * iy : 0;
+}
+
+function drawDeoverlappedRunnerTags(ctx, entries, primary, s) {
+  if (!entries.length) return;
+  const fs = Math.round(14 * s);
+  const ph = 20 * s;
+  const pad = 3 * s;
+
+  // Primary runner claims the best spot first
+  const ordered = [...entries].sort((a, b) => (a.r === primary ? -1 : b.r === primary ? 1 : 0));
+  const placed = [];
+
+  // Candidate offset rings around arrow center (angle in rad, radius multiplier)
+  const rings = [
+    { r: 18 * s, angles: [-Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4, 0, Math.PI, -Math.PI / 2, Math.PI / 2] },
+    { r: 44 * s, angles: Array.from({ length: 12 }, (_, k) => (k * Math.PI * 2) / 12 - Math.PI / 4) },
+    { r: 76 * s, angles: Array.from({ length: 16 }, (_, k) => (k * Math.PI * 2) / 16 - Math.PI / 4) },
+    { r: 110 * s, angles: Array.from({ length: 16 }, (_, k) => (k * Math.PI * 2) / 16) },
+  ];
+
+  ctx.save();
+  ctx.font = `800 ${fs}px system-ui, "Microsoft YaHei", sans-serif`;
+  for (const item of ordered) {
+    const tag = item.r.tag;
+    if (!tag) continue;
     const tw = ctx.measureText(tag).width;
-    const pw = tw + 11 * s, ph = 20 * s;
-    const lx = x + 16 * s, ly = y - 26 * s;
+    const pw = tw + 11 * s;
+    let bestRect = null;
+    let bestScore = Infinity;
+
+    outer:
+    for (const ring of rings) {
+      for (const ang of ring.angles) {
+        const cx = item.x + Math.cos(ang) * (ring.r + pw * 0.35);
+        const cy = item.y + Math.sin(ang) * (ring.r + ph * 0.35);
+        const cand = { x: cx - pw / 2, y: cy - ph / 2, w: pw, h: ph, cx, cy };
+        let overlap = 0;
+        for (const p of placed) {
+          overlap += rectOverlapArea(cand, p, pad);
+          if (overlap >= bestScore) break;
+        }
+        if (overlap === 0) {
+          bestRect = cand;
+          bestScore = 0;
+          break outer;
+        }
+        const score = overlap + ring.r * 0.1;
+        if (score < bestScore) {
+          bestScore = score;
+          bestRect = cand;
+        }
+      }
+    }
+    if (!bestRect) continue;
+    placed.push({ ...bestRect, r: item.r, ax: item.x, ay: item.y, tag });
+  }
+
+  // Draw leader lines first so pills stay clean above them
+  for (const p of placed) {
+    if (Math.hypot(p.cx - p.ax, p.cy - p.ay) > 34 * s) {
+      ctx.save();
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = p.r.color;
+      ctx.lineWidth = 1.4 * s;
+      ctx.beginPath();
+      ctx.moveTo(p.ax, p.ay);
+      ctx.lineTo(p.cx, p.cy);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Draw pills in reverse priority so primary label renders cleanly on top
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (let i = placed.length - 1; i >= 0; i--) {
+    const p = placed[i];
     ctx.fillStyle = 'rgba(255,255,255,0.95)';
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = p.r.color;
     ctx.lineWidth = 2 * s;
     ctx.beginPath();
-    ctx.roundRect(lx, ly, pw, ph, 5 * s);
+    ctx.roundRect(p.x, p.y, p.w, p.h, 5 * s);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(tag, lx + 5.5 * s, ly + ph / 2 + 0.5 * s);
-    ctx.restore();
+    ctx.fillStyle = p.r.color;
+    ctx.fillText(p.tag, p.x + 5.5 * s, p.y + p.h / 2 + 0.5 * s);
   }
+  ctx.restore();
 }
 
 export function renderSceneOnContext(ctx, state, opts = {}) {
@@ -253,7 +326,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = `rgba(255,255,255,${(0.56 * trkAlpha).toFixed(2)})`;
-    ctx.lineWidth = lineW + 2.2 * us;
+    ctx.lineWidth = lineW + (visRunners.length >= 8 ? 1.4 : 2.2) * us;
     ctx.beginPath();
     let started = false;
     for (let i = iStart; i <= iEnd; i++) {
@@ -370,14 +443,23 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     ctx.restore();
   }
 
-  // 7. Runner heading arrows (hidden in cleanStatic)
+  // 7. Runner heading arrows (hidden in cleanStatic) + 2D de-overlapped pill tags
   if (!isCleanStatic) {
+    const crowdScale = visRunners.length >= 10 ? 0.80 : (visRunners.length >= 6 ? 0.90 : 1.0);
+    const effArrowScale = (state.arrowScale || 1.0) * crowdScale;
+    const tagEntries = [];
     for (const r of drawOrder) {
       const rt = getRunnerTimeAtGlobal(r, globalT, state.selectedLegIdx, state.pkSyncMode);
       const cur = getInterpolatedState(r.track, rt);
       const refObj = headingRefs ? (headingRefs[r.id] || (headingRefs[r.id] = { val: 0 })) : (r._hRef || (r._hRef = { val: 0 }));
       const heading = getHeadingAtTime(r.track, rt, refObj);
-      drawRunnerArrow(ctx, cur.pos[0], cur.pos[1], heading, r.color, r.tag, state.showRunnerTag, us, state.arrowScale || 1.0);
+      drawRunnerArrow(ctx, cur.pos[0], cur.pos[1], heading, r.color, us, effArrowScale);
+      if (state.showRunnerTag && r.tag) {
+        tagEntries.push({ r, x: cur.pos[0], y: cur.pos[1] });
+      }
+    }
+    if (state.showRunnerTag && tagEntries.length) {
+      drawDeoverlappedRunnerTags(ctx, tagEntries, primary, us * effArrowScale);
     }
   }
 

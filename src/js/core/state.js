@@ -1,6 +1,37 @@
 // Shared state & formatting helpers for O-Replay
 
-export const RUNNER_PALETTE = ['#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c'];
+export const MAX_RUNNERS = 30;
+export const RUNNER_PALETTE = [
+  '#dc2626', '#2563eb', '#16a34a', '#9333ea', '#ea580c',
+  '#0891b2', '#db2777', '#4f46e5', '#0d9488', '#ca8a04',
+  '#b91c1c', '#1d4ed8', '#15803d', '#7e22ce', '#c2410c',
+  '#0284c7', '#be185d', '#65a30d', '#334155', '#e11d48',
+];
+
+function hslToHex(h, s, l) {
+  const sn = s / 100;
+  const ln = l / 100;
+  const c = (1 - Math.abs(2 * ln - 1)) * sn;
+  const hp = ((h % 360) + 360) % 360 / 60;
+  const x = c * (1 - Math.abs((hp % 2) - 1));
+  let r = 0, g = 0, b = 0;
+  if (hp < 1) { r = c; g = x; }
+  else if (hp < 2) { r = x; g = c; }
+  else if (hp < 3) { g = c; b = x; }
+  else if (hp < 4) { g = x; b = c; }
+  else if (hp < 5) { r = x; b = c; }
+  else { r = c; b = x; }
+  const m = ln - c / 2;
+  const toHex = v => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+export function getRunnerColor(idx) {
+  const i = Math.max(0, Math.floor(idx || 0));
+  if (i < RUNNER_PALETTE.length) return RUNNER_PALETTE[i];
+  const hue = (i * 137.508) % 360;
+  return hslToHex(hue, 76, 42);
+}
 
 export const state = {
   lang: 'zh',
@@ -21,9 +52,10 @@ export const state = {
     controls: [],
     marked: [],
   },
-  runners: [],          // Up to 5 runner objects
+  runners: [],          // Up to 30 runner objects
   primaryRunnerIdx: 0,
   pkSyncMode: 'race',   // 'race' | 'leg'
+  pkBoardCollapsed: false,
   currentTime: 0,
   playing: false,
   speed: 20,

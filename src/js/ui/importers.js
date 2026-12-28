@@ -2,7 +2,7 @@
 
 import { t } from './i18n.js';
 import { setStatus, showToast, isSafeImageSrc } from './dom-utils.js';
-import { RUNNER_PALETTE, state, getPrimaryRunner } from '../core/state.js';
+import { MAX_RUNNERS, getRunnerColor, state, getPrimaryRunner } from '../core/state.js';
 import {
   parseGpxXml, parsePpenOrIofXml, detectAndParseJson, parseOsimCourseJson,
 } from '../core/parsers.js';
@@ -462,7 +462,7 @@ function assignMapImageSrc(mapImg, mapCanvas, mapSrcUrl, onLoadedStatus) {
 export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   state.course = { ...state.course, ...bundle.course };
   state.runners = (bundle.runners || []).map((r, i) => {
-    const color = r.color || RUNNER_PALETTE[i % RUNNER_PALETTE.length];
+    const color = r.color || getRunnerColor(i);
     const slowZones = r.slowZones || detectSlowZones(r.track, state.course.scalePxPerM);
     const meta = r.meta || computeTrackStats(r.track);
     return { ...r, color, visible: r.visible !== false, slowZones, meta };
@@ -609,7 +609,10 @@ export function importMapFile(mapImg, mapCanvas, file) {
 export async function importTrackFiles(mapImg, mapCanvas, files) {
   if (!files || !files.length) return;
   for (const f of files) {
-    if (state.runners.length >= 5) { showToast('Max 5 runners'); break; }
+    if (state.runners.length >= MAX_RUNNERS) {
+      showToast(t(state.lang, 'pk.maxReached', { max: MAX_RUNNERS }));
+      break;
+    }
     const text = await f.text();
     if (f.name.toLowerCase().endsWith('.json')) {
       try {
@@ -632,7 +635,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
               hasDualMap: false,
               scalePxPerM: rr.scalePxPerM || state.course.scalePxPerM,
             };
-            rr.color = RUNNER_PALETTE[0];
+            rr.color = getRunnerColor(0);
             rr.visible = true;
             rr.slowZones = detectSlowZones(rr.track, rr.scalePxPerM || state.course.scalePxPerM);
             state.runners = [rr];
@@ -640,7 +643,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
             state.selectedLegIdx = null;
             setOverprintVisible(true);
           } else {
-            rr.color = RUNNER_PALETTE[state.runners.length % RUNNER_PALETTE.length];
+            rr.color = getRunnerColor(state.runners.length);
             rr.visible = true;
             rr.slowZones = detectSlowZones(rr.track, rr.scalePxPerM || state.course.scalePxPerM);
             state.runners.push(rr);
@@ -657,7 +660,6 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
     } else {
       try {
         const cleanName = f.name.replace(/\.gpx$/i, '');
-        const gpx = parseGpxXml(text, cleanName);
         const replacingDemo = state.runners.length > 0 && state.runners.every(r => r.source === 'synthetic-demo');
         if (replacingDemo) {
           state.runners = [];
@@ -674,6 +676,9 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
           };
           state.selectedLegIdx = null;
         }
+        const existingGpx = state.runners.find(r => r._gpxRaw && Number.isFinite(r._gpxRaw.lat0))?._gpxRaw;
+        const refOrigin = existingGpx ? { lat0: existingGpx.lat0, lon0: existingGpx.lon0 } : null;
+        const gpx = parseGpxXml(text, cleanName, refOrigin);
         _gpxSeq += 1;
         setOverprintVisible(false);
         const dual = !!document.getElementById('chkDualMap')?.checked;
@@ -688,7 +693,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
           tag: cleanName.slice(0, 12) || `RUN${idx + 1}`,
           name: cleanName,
           source: 'gpx',
-          color: RUNNER_PALETTE[idx % RUNNER_PALETTE.length],
+          color: getRunnerColor(idx),
           visible: true,
           track: aligned.track,
           controls: [],
@@ -721,7 +726,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
           fitEl.textContent = `${aligned.mode} · ${state.customAnchors.length} ${state.lang === 'en' ? 'pins' : '图钉'} · RMS ${aligned.rmsPx.toFixed(1)} px`;
         }
         if (state.imgLoaded) {
-          setStatus('importStatus', `GPX (${state.runners.length}/5): ${f.name} (${gpx.enu.length} pts)`);
+          setStatus('importStatus', `GPX (${state.runners.length}/${MAX_RUNNERS}): ${f.name} (${gpx.enu.length} pts)`);
           showToast(
             state.lang === 'en'
               ? 'Drag track to move, drag A/B pins to rotate & scale'

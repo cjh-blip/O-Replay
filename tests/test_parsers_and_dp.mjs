@@ -21,7 +21,8 @@ import {
   transformAnchors,
   findNearestTrackPoint,
 } from '../src/js/core/align.js';
-import { buildRunnerLegs, detectSlowZones, buildPkComparison } from '../src/js/core/metrics.js';
+import { MAX_RUNNERS, RUNNER_PALETTE, getRunnerColor, state } from '../src/js/core/state.js';
+import { buildRunnerLegs, detectSlowZones, buildPkComparison, computeLivePkStandings } from '../src/js/core/metrics.js';
 import { buildLegShotPlan, resolveLegShotAtTime } from '../src/js/core/camera.js';
 import {
   parseClockTimeSec,
@@ -482,6 +483,71 @@ test('buildRunnerLegs honors exact receiptCumSec & VISION_PROVIDERS covers OpenA
   }
   assert.equal(VISION_PROVIDERS.gemini.protocol, 'gemini');
   assert.equal(VISION_PROVIDERS.zhipu.protocol, 'openai');
+});
+
+// 17. v1.4.0 Mass-PK: 30-runner cap, hex palette, shared ENU origin, smart live standings & 15-runner matrix
+test('v1.4.0 Mass-PK palette, shared ENU origin, smart standings & 15-runner matrix', () => {
+  assert.equal(MAX_RUNNERS, 30);
+  assert.equal(RUNNER_PALETTE.length, 20);
+  const colors = [];
+  for (let i = 0; i < 30; i++) {
+    const c = getRunnerColor(i);
+    assert.match(c, /^#[0-9a-f]{6}$/i, `Color ${i} must be #rrggbb: ${c}`);
+    colors.push(c.toLowerCase());
+  }
+  assert.equal(new Set(colors.slice(0, 20)).size, 20, 'First 20 curated colors must be unique');
+  assert.equal(new Set(colors).size, 30, 'All 30 generated colors must be unique');
+
+  // Shared ENU origin aligns two spatially shifted GPX tracks under the same anchors
+  const gpxA = `<gpx><trk><trkseg>
+    <trkpt lat="23.5000" lon="113.5000"><time>2026-12-27T01:00:00Z</time></trkpt>
+    <trkpt lat="23.5040" lon="113.5040"><time>2026-12-27T01:05:00Z</time></trkpt>
+  </trkseg></trk></gpx>`;
+  const gpxB = `<gpx><trk><trkseg>
+    <trkpt lat="23.5020" lon="113.5020"><time>2026-12-27T01:00:00Z</time></trkpt>
+    <trkpt lat="23.5040" lon="113.5040"><time>2026-12-27T01:03:00Z</time></trkpt>
+  </trkseg></trk></gpx>`;
+  const pA = parseGpxXml(gpxA, 'A');
+  const pB = parseGpxXml(gpxB, 'B', { lat0: pA.lat0, lon0: pA.lon0 });
+  const anc = [
+    { map: 'A', id: 'A', idx: 0, e: pA.enu[0][0], n: pA.enu[0][1], x: 200, y: 800 },
+    { map: 'A', id: 'B', idx: 1, e: pA.enu[1][0], n: pA.enu[1][1], x: 1000, y: 200 },
+  ];
+  const rA = applyGpxAlignment(pA, anc, 1200, 1000, false);
+  const rB = applyGpxAlignment(pB, anc, 1200, 1000, false);
+  assert.ok(Math.hypot(rA.track[1][0] - rB.track[1][0], rA.track[1][1] - rB.track[1][1]) < 0.2);
+
+  // Smart live standings: finisher ranks ahead of a lost runner who ran farther in circles
+  const course = { scalePxPerM: 1.0, controls: [{ id: '4', x: 0, y: 0 }, { id: '5', x: 1000, y: 0 }] };
+  const rFin = {
+    id: 'fin', tag: 'Finisher', color: '#2563eb', visible: true,
+    track: [[0, 0, 0, 0, 3, 0, 0, 0, 0], [1000, 0, 600, 1000, 3, 0, 0, 0, 0]],
+    legs: [{ id: '4→5', i1: 0, i2: 1, t1: 0, t2: 600, dt: 600, detour: 0 }],
+    meta: { total_time: 600, total_dist: 1000 },
+  };
+  const rLost = {
+    id: 'lost', tag: 'Lost', color: '#dc2626', visible: true,
+    track: [[0, 0, 0, 0, 3, 0, 0, 0, 0], [200, 800, 900, 2600, 3, 0, 0, 0, 0]],
+    legs: [{ id: '4→5', i1: 0, i2: 1, t1: 0, t2: 900, dt: 900, detour: 160 }],
+    meta: { total_time: 900, total_dist: 2600 },
+  };
+  state.runners = [rFin, rLost];
+  state.primaryRunnerIdx = 0;
+  const st = computeLivePkStandings([rLost, rFin], 650, 0, 'leg', course);
+  assert.equal(st[0].r.id, 'fin');
+  assert.equal(st[0].finished, true);
+  assert.equal(st[1].r.id, 'lost');
+  assert.equal(st[1].finished, false);
+
+  // 15-runner comparison matrix
+  const fifteen = Array.from({ length: 15 }, (_, idx) => ({
+    id: `r${idx}`, tag: `R${idx + 1}`, color: getRunnerColor(idx), visible: true,
+    legs: [{ id: '4→5', dt: 600 + idx * 35, detour: idx * 5 }],
+  }));
+  const cmp15 = buildPkComparison(fifteen);
+  assert.equal(cmp15.runners.length, 15);
+  assert.equal(cmp15.rows[0].entries[0].isBest, true);
+  assert.equal(cmp15.rows[0].entries[14].gap, 14 * 35);
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

@@ -11,7 +11,50 @@ export function exportStaticTrackMapPng(mapImg, cleanMode = true) {
 
   const W = state.course.imgW || 2048;
   const H = state.course.imgH || 2048;
-  const barH = Math.max(96, Math.round(H * 0.056));
+  const padX = Math.round(W * 0.028);
+  const watermarkReserve = Math.max(140, Math.round(W * 0.11));
+  const primary = getPrimaryRunner() || vis[0];
+  const baseBarH = Math.max(96, Math.round(H * 0.056));
+
+  // Pre-wrap multi-runner legend rows so footer height expands cleanly for 15-30 runners
+  let barH = baseBarH;
+  let badgeFs = Math.max(15, Math.round(W * 0.0095));
+  const legendRows = [];
+  const gapPx = Math.max(20, Math.round(W * 0.016));
+  const dotR = Math.max(5.5, badgeFs * 0.34);
+  const titleBandH = Math.max(52, Math.round(H * 0.030));
+  const rowStep = Math.round(badgeFs * 1.65);
+
+  if (vis.length > 1) {
+    const measureCanvas = document.createElement('canvas');
+    const mctx = measureCanvas.getContext('2d');
+    mctx.font = `600 ${badgeFs}px ui-monospace, "Microsoft YaHei", sans-serif`;
+    const availW = Math.max(240, W - padX * 2 - watermarkReserve);
+    const items = vis.map(r => {
+      const txt = `${String(r.tag || 'RUN').slice(0, 12)}  ${fmtTime(r.meta?.total_time)}  ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}km`;
+      return {
+        color: sanitizeColor(r.color, '#dc2626'),
+        txt,
+        itemW: dotR * 2 + 8 + mctx.measureText(txt).width,
+      };
+    });
+    let curRow = [];
+    let curW = 0;
+    for (const it of items) {
+      const needW = curRow.length ? (gapPx + it.itemW) : it.itemW;
+      if (curRow.length && curW + needW > availW) {
+        legendRows.push(curRow);
+        curRow = [it];
+        curW = it.itemW;
+      } else {
+        curRow.push(it);
+        curW += needW;
+      }
+    }
+    if (curRow.length) legendRows.push(curRow);
+    barH = Math.max(baseBarH, titleBandH + legendRows.length * rowStep + 20);
+  }
+
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H + barH;
@@ -24,41 +67,25 @@ export function exportStaticTrackMapPng(mapImg, cleanMode = true) {
   // 2. Solid external dark footer bar (never covers map credits!)
   ctx.fillStyle = '#0f172a';
   ctx.fillRect(0, H, W, barH);
-  const padX = Math.round(W * 0.028);
   const titleStr = state.lang === 'en' ? (state.course.titleEn || state.course.title) : state.course.title;
   ctx.fillStyle = '#f8fafc';
-  ctx.font = `700 ${Math.round(barH * 0.30)}px system-ui, "Microsoft YaHei", sans-serif`;
+  ctx.font = `700 ${Math.round(Math.min(38, baseBarH * 0.30))}px system-ui, "Microsoft YaHei", sans-serif`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(titleStr, padX, H + barH * 0.36);
+  ctx.fillText(titleStr, padX, H + (vis.length > 1 ? titleBandH * 0.56 : barH * 0.36));
 
-  const primary = getPrimaryRunner() || vis[0];
-  const watermarkReserve = Math.max(140, Math.round(W * 0.11));
   if (vis.length > 1) {
-    // PK legend badges (auto-fit font so 5 runners never overlap O-Replay watermark)
-    const availW = Math.max(200, W - padX * 2 - watermarkReserve);
-    let badgeFs = Math.round(barH * 0.22);
-    const items = vis.map(r => ({
-      color: sanitizeColor(r.color, '#dc2626'),
-      txt: `${String(r.tag || 'RUN').slice(0, 12)}  ${fmtTime(r.meta?.total_time)}  ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}km`,
-    }));
-    const gapPx = Math.max(24, Math.round(W * 0.022));
-    const dotR = Math.max(6, barH * 0.075);
-    const measureTotal = fs => {
-      ctx.font = `600 ${fs}px ui-monospace, "Microsoft YaHei", sans-serif`;
-      return items.reduce((s, it) => s + 22 + ctx.measureText(it.txt).width, 0) + gapPx * (items.length - 1);
-    };
-    while (badgeFs > 13 && measureTotal(badgeFs) > availW) badgeFs -= 1;
     ctx.font = `600 ${badgeFs}px ui-monospace, "Microsoft YaHei", sans-serif`;
-    let lx = padX;
-    const ly = H + barH * 0.72;
-    for (const it of items) {
-      if (lx + 22 > W - padX - watermarkReserve) break;
-      ctx.fillStyle = it.color;
-      ctx.beginPath(); ctx.arc(lx + dotR, ly, dotR, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#e2e8f0';
-      ctx.fillText(it.txt, lx + dotR * 2 + 8, ly);
-      lx += dotR * 2 + 8 + ctx.measureText(it.txt).width + gapPx;
+    for (let ri = 0; ri < legendRows.length; ri++) {
+      let lx = padX;
+      const ly = H + titleBandH + ri * rowStep + rowStep * 0.45;
+      for (const it of legendRows[ri]) {
+        ctx.fillStyle = it.color;
+        ctx.beginPath(); ctx.arc(lx + dotR, ly, dotR, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillText(it.txt, lx + dotR * 2 + 8, ly);
+        lx += it.itemW + gapPx;
+      }
     }
   } else {
     const stat = `${fmtTime(primary.meta?.total_time)}  ·  ${((primary.meta?.total_dist || 0) / 1000).toFixed(2)} km  ·  +${Math.round(primary.meta?.total_climb || 0)} m` +

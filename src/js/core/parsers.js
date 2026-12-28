@@ -28,7 +28,7 @@ function getTagVal(block, tag) {
   return m ? m[1].trim() : null;
 }
 
-export function parseGpxXml(xmlText, name = 'GPX') {
+export function parseGpxXml(xmlText, name = 'GPX', refOrigin = null) {
   const raw = [];
   const doc = parseXmlDoc(xmlText);
   if (doc) {
@@ -69,8 +69,9 @@ export function parseGpxXml(xmlText, name = 'GPX') {
   }
   if (raw.length < 2) throw new Error('GPX has fewer than 2 track points');
 
-  const lat0 = raw.reduce((s, p) => s + p.lat, 0) / raw.length;
-  const lon0 = raw.reduce((s, p) => s + p.lon, 0) / raw.length;
+  const useRef = refOrigin && Number.isFinite(refOrigin.lat0) && Number.isFinite(refOrigin.lon0);
+  const lat0 = useRef ? refOrigin.lat0 : raw.reduce((s, p) => s + p.lat, 0) / raw.length;
+  const lon0 = useRef ? refOrigin.lon0 : raw.reduce((s, p) => s + p.lon, 0) / raw.length;
   const R = 6371000;
   const cosLat = Math.cos((lat0 * Math.PI) / 180);
   const firstTimed = raw.find(p => Number.isFinite(p.tMs));
@@ -96,7 +97,7 @@ export function parseGpxXml(xmlText, name = 'GPX') {
     const dt = ts[j1] - ts[j0];
     spd[i] = dt > 0 ? Math.min(8.0, (dist[j1] - dist[j0]) / dt) : 0;
   }
-  return { name, enu, ts, dist, spd, ele, hr, cad, startTimeMs: firstTimed ? firstTimed.tMs : null };
+  return { name, lat0, lon0, enu, ts, dist, spd, ele, hr, cad, startTimeMs: firstTimed ? firstTimed.tMs : null };
 }
 
 function inferMapSizeM(obj, knownArea) {

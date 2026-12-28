@@ -11,6 +11,7 @@ import {
 import {
   easeInOutCubic, buildLegShotPlan, computeTargetCam, getVideoScopeInfo,
 } from '../core/camera.js';
+import { computeLivePkStandings } from '../core/metrics.js';
 import { renderSceneOnContext } from '../render/scene-renderer.js';
 import { t } from '../ui/i18n.js';
 import { escapeHtml } from '../ui/dom-utils.js';
@@ -158,33 +159,63 @@ function drawVideoHud(ctx, W, H, globalT, tStart, tEnd, scopeLegIdx, visRunners)
   ctx.font = `bold ${Math.round(35 * hs)}px ui-monospace, Consolas, monospace`;
   ctx.fillText(timeDisplay, pad + 17 * hs + (legLbl ? twLeg + 18 * hs : 0), pad + 41 * hs);
 
-  // PK live leaderboard under top-left box when 2+ runners visible
+  // PK live leaderboard under top-left box when 2+ runners visible (responsive 1-2 col for up to 30 runners)
   if (visRunners.length > 1) {
-    const standings = visRunners.map(r => {
-      const rt = getRunnerTimeAtGlobal(r, globalT, scopeLegIdx, state.pkSyncMode);
-      const st = getInterpolatedState(r.track, rt);
-      const dBase = scopeLeg && r.legs?.[scopeLegIdx] ? r.track[r.legs[scopeLegIdx].i1][3] : 0;
-      return { r, distM: Math.max(0, (st.pt[3] || 0) - dBase), speed: st.pt[4] || 0 };
-    }).sort((a, b) => b.distM - a.distM);
+    const standings = computeLivePkStandings(visRunners, globalT, scopeLegIdx, state.pkSyncMode, state.course);
+    const n = standings.length;
+    const startY = pad + boxH + 8 * hs;
+    const availH = Math.max(80 * hs, H - startY - (pad + 68 * hs));
+    let cols = 1, rowH = 28 * hs, gapY = 4 * hs, colW = 248 * hs, fs = 15.5 * hs;
+    let display = standings.map((it, idx) => ({ ...it, rank: idx + 1 }));
+    let overflowCount = 0;
 
-    const rowH = 30 * hs;
-    const pkW = 240 * hs;
-    let py = pad + boxH + 8 * hs;
-    for (let i = 0; i < standings.length; i++) {
-      const item = standings[i];
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      ctx.beginPath(); ctx.roundRect(pad, py, pkW, rowH, 7 * hs); ctx.fill();
+    if (n > 8 && n <= 18) {
+      if (n * (23 + 3) * hs <= availH) {
+        rowH = 23 * hs; gapY = 3 * hs; colW = 236 * hs; fs = 13.5 * hs;
+      } else {
+        cols = 2; rowH = 22 * hs; gapY = 3 * hs; colW = 204 * hs; fs = 13 * hs;
+      }
+    } else if (n > 18) {
+      cols = 2; rowH = 22 * hs; gapY = 3 * hs; colW = 204 * hs; fs = 13 * hs;
+      display = standings.slice(0, 16).map((it, idx) => ({ ...it, rank: idx + 1 }));
+      const pIdx = standings.findIndex(it => it.r === primary);
+      if (pIdx >= 16) {
+        display[15] = { ...standings[pIdx], rank: pIdx + 1 };
+      }
+      overflowCount = n - display.length;
+    }
+
+    const perCol = Math.ceil(display.length / cols);
+    const gapX = 6 * hs;
+    for (let i = 0; i < display.length; i++) {
+      const item = display[i];
+      const col = Math.floor(i / perCol);
+      const row = i % perCol;
+      const px = pad + col * (colW + gapX);
+      const py = startY + row * (rowH + gapY);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.80)';
+      ctx.beginPath(); ctx.roundRect(px, py, colW, rowH, 6 * hs); ctx.fill();
       ctx.fillStyle = item.r.color;
-      ctx.beginPath(); ctx.arc(pad + 14 * hs, py + rowH / 2, 5.5 * hs, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px + 12 * hs, py + rowH / 2, 4.8 * hs, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#f8fafc';
-      ctx.font = `bold ${Math.round(16 * hs)}px system-ui, "Microsoft YaHei", sans-serif`;
+      ctx.font = `bold ${Math.round(fs)}px system-ui, "Microsoft YaHei", sans-serif`;
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillText(`${i + 1}. ${item.r.tag}`, pad + 26 * hs, py + rowH / 2);
-      ctx.fillStyle = '#fbbf24';
-      ctx.font = `600 ${Math.round(15 * hs)}px ui-monospace, Consolas, monospace`;
+      const label = `${item.rank}. ${item.r.tag}`;
+      ctx.fillText(label.length > 9 ? label.slice(0, 8) + '…' : label, px + 22 * hs, py + rowH / 2);
+      ctx.fillStyle = item.finished ? '#34d399' : '#fbbf24';
+      ctx.font = `600 ${Math.round(Math.max(11 * hs, fs - 1.5 * hs))}px ui-monospace, Consolas, monospace`;
       ctx.textAlign = 'right';
-      ctx.fillText(`${Math.round(item.distM)}m`, pad + pkW - 12 * hs, py + rowH / 2);
-      py += rowH + 4 * hs;
+      ctx.fillText(item.badge, px + colW - 9 * hs, py + rowH / 2);
+    }
+    if (overflowCount > 0) {
+      const my = startY + perCol * (rowH + gapY);
+      const mw = 112 * hs, mh = 21 * hs;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+      ctx.beginPath(); ctx.roundRect(pad, my, mw, mh, 5 * hs); ctx.fill();
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = `600 ${Math.round(12 * hs)}px system-ui, "Microsoft YaHei", sans-serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(`+${overflowCount} ${state.lang === 'en' ? 'more' : '人'}`, pad + mw / 2, my + mh / 2);
     }
   }
 

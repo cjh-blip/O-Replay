@@ -150,7 +150,22 @@ html, body {
 .hud-pk-board {
   position: absolute; top: 48px; left: 8px;
   display: flex; flex-direction: column; gap: 3px;
-  pointer-events: none;
+  pointer-events: auto; max-width: 240px;
+}
+.pk-hud-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(15, 23, 42, 0.88); color: #e2e8f0;
+  font-size: 10.5px; font-weight: 700;
+}
+.pk-hud-toggle {
+  border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.12);
+  color: #f8fafc; border-radius: 4px; padding: 1px 6px; font-size: 10px; font-weight: 700; cursor: pointer;
+}
+.pk-hud-toggle:hover { background: rgba(255,255,255,0.24); }
+.pk-hud-list {
+  display: flex; flex-direction: column; gap: 2.5px;
+  max-height: min(46vh, 320px); overflow-y: auto; padding-right: 2px;
 }
 .pk-hud-row {
   display: flex; align-items: center; gap: 6px;
@@ -158,8 +173,10 @@ html, body {
   background: rgba(15, 23, 42, 0.78); color: #f8fafc;
   font-size: 11px; font-weight: 600;
 }
+.pk-hud-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 118px; }
 .pk-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.pk-gap { color: #fbbf24; margin-left: auto; font-family: ui-monospace, Consolas, monospace; }
+.pk-gap { color: #fbbf24; margin-left: auto; font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+.pk-gap.pk-fin { color: #34d399; }
 
 .map-fab-col {
   position: absolute; top: 8px; right: 8px;
@@ -297,14 +314,30 @@ html, body {
 .pk-lag { color: #64748b; }
 
 /* PK Roster */
-.pk-roster { display: flex; flex-direction: column; gap: 5px; }
+.pk-roster-tools {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.pk-count-badge {
+  font-size: 11px; font-weight: 700; color: #0f172a;
+  padding: 2px 7px; border-radius: 99px; background: #e2e8f0;
+}
+.pk-tool-btns { display: flex; gap: 4px; }
+.pk-roster { display: flex; flex-direction: column; gap: 5px; max-height: 235px; overflow-y: auto; padding-right: 2px; }
 .pk-card {
   display: flex; align-items: center; gap: 6px;
-  padding: 6px 7px; border-radius: 7px; background: #fff; border: 1px solid var(--border);
+  padding: 5px 7px; border-radius: 7px; background: #fff; border: 1px solid var(--border);
 }
-.pk-color-swatch {
-  width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.18); flex-shrink: 0;
+.pk-color-inp {
+  width: 20px; height: 20px; padding: 0; border: 1px solid rgba(0,0,0,0.2);
+  border-radius: 4px; background: transparent; cursor: pointer; flex-shrink: 0;
 }
+.pk-matrix-wrap { max-height: 360px; overflow: auto; }
+#pkTable th:first-child, #pkTable td:first-child {
+  position: sticky; left: 0; z-index: 2; background: #fff;
+  box-shadow: 1px 0 0 var(--border);
+}
+#pkTable thead th:first-child { z-index: 4; background: #f8fafc; }
+#pkTable tbody tr.selected td:first-child { background: #fef3c7; }
 .pk-tag-inp {
   width: 68px; padding: 2px 5px; font-size: 11.5px; font-weight: 700;
   border: 1px solid var(--border); border-radius: 5px;

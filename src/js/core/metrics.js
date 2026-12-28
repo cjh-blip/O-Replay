@@ -1,5 +1,10 @@
 // Leg metrics, GPS-gap-safe slow-zone detection & multi-runner PK gap matrix.
 
+import {
+  getPrimaryRunner, getInterpolatedState, getLegAtTime,
+  getRunnerTimeAtGlobal, fmtTime,
+} from './state.js';
+
 export function computeTrackStats(track) {
   if (!track || !track.length) {
     return { total_dist: 0, total_time: 0, total_climb: 0, avg_hr: 0, max_hr: 0 };
@@ -131,4 +136,85 @@ export function buildPkComparison(runners) {
     });
   }
   return { runners: valid, rows };
+}
+
+/**
+ * First-principles live PK standings:
+ * - In 'leg' sync mode with a selected leg: finishers first (by leg duration asc),
+ *   then active runners sorted by remaining straight-line distance to target control asc.
+ * - In 'race' mode (when runners have legs): finishers first (by total time asc),
+ *   then further leg index desc, then closer remaining distance to next control asc.
+ * - Fallback (no legs): distance covered desc.
+ */
+export function computeLivePkStandings(visRunners, globalT, selectedLegIdx, pkSyncMode, course) {
+  if (!visRunners || !visRunners.length) return [];
+  const primary = getPrimaryRunner();
+  const scalePxPerM = Math.max(1e-4, course?.scalePxPerM || 1.0);
+  const inLegSync = pkSyncMode === 'leg' && selectedLegIdx !== null && !!primary?.legs?.[selectedLegIdx];
+
+  if (inLegSync) {
+    const pLeg = primary.legs[selectedLegIdx];
+    const elapsed = Math.max(0, globalT - pLeg.t1);
+    const courseTarget = course?.controls?.[selectedLegIdx + 1] || primary.controls?.[selectedLegIdx + 1] || null;
+    return visRunners.map(r => {
+      const rt = getRunnerTimeAtGlobal(r, globalT, selectedLegIdx, 'leg');
+      const st = getInterpolatedState(r.track, rt);
+      const rLeg = r.legs?.[selectedLegIdx];
+      if (rLeg && r.track?.length) {
+        const finished = elapsed >= rLeg.dt - 0.05;
+        const fallbackPt = r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i2))];
+        const tx = courseTarget ? courseTarget.x : fallbackPt[0];
+        const ty = courseTarget ? courseTarget.y : fallbackPt[1];
+        const remM = finished ? 0 : Math.hypot(st.pos[0] - tx, st.pos[1] - ty) / scalePxPerM;
+        const dBase = r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i1))]?.[3] || 0;
+        const distM = Math.max(0, (st.pt[3] || 0) - dBase);
+        const badge = finished ? `✓ ${fmtTime(rLeg.dt)}` : `→${Math.round(remM)}m`;
+        return { r, finished, finishSec: rLeg.dt, remM, distM, legIdx: selectedLegIdx, badge };
+      }
+      const distM = Math.max(0, st.pt[3] || 0);
+      return { r, finished: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
+    }).sort((a, b) => {
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+      if (a.finished) return a.finishSec - b.finishSec;
+      if (a.remM !== b.remM) return a.remM - b.remM;
+      return b.distM - a.distM;
+    });
+  }
+
+  const anyHasLegs = visRunners.some(r => r.legs && r.legs.length > 0);
+  if (anyHasLegs) {
+    return visRunners.map(r => {
+      const rt = getRunnerTimeAtGlobal(r, globalT, selectedLegIdx, pkSyncMode);
+      const st = getInterpolatedState(r.track, rt);
+      const distM = Math.max(0, st.pt[3] || 0);
+      if (r.legs?.length) {
+        const totalT = r.meta?.total_time || r.track[r.track.length - 1][2] || 0;
+        const finished = rt >= totalT - 0.05;
+        const li = getLegAtTime(r, rt);
+        const cIdx = li.index >= 0 ? li.index : 0;
+        const leg = r.legs[cIdx];
+        const target = r.controls?.[cIdx + 1] || course?.controls?.[cIdx + 1] || {
+          x: r.track[Math.min(r.track.length - 1, Math.max(0, leg.i2))][0],
+          y: r.track[Math.min(r.track.length - 1, Math.max(0, leg.i2))][1],
+        };
+        const remM = finished ? 0 : Math.hypot(st.pos[0] - target.x, st.pos[1] - target.y) / scalePxPerM;
+        const badge = finished ? `✓ ${fmtTime(totalT)}` : `${leg.id} · ${Math.round(remM)}m`;
+        return { r, finished, finishSec: totalT, remM, distM, legIdx: cIdx, badge };
+      }
+      return { r, finished: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
+    }).sort((a, b) => {
+      if (a.finished !== b.finished) return a.finished ? -1 : 1;
+      if (a.finished) return a.finishSec - b.finishSec;
+      if (a.legIdx !== b.legIdx) return b.legIdx - a.legIdx;
+      if (a.remM !== b.remM) return a.remM - b.remM;
+      return b.distM - a.distM;
+    });
+  }
+
+  return visRunners.map(r => {
+    const rt = getRunnerTimeAtGlobal(r, globalT, selectedLegIdx, pkSyncMode);
+    const st = getInterpolatedState(r.track, rt);
+    const distM = Math.max(0, st.pt[3] || 0);
+    return { r, finished: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
+  }).sort((a, b) => b.distM - a.distM);
 }

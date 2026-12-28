@@ -2,6 +2,22 @@
 
 版本口径：`MAJOR`（大版本大功能）· `MINOR`（小版本小功能）· `PATCH`（第三位修 bug / debug）。
 
+## v1.4.0 — 2026-12-28
+
+**多人大规模同屏 PK 升级（最多 30 人）：共享多 GPX 坐标原点、智能实时排行、二维标签避让与自适应导出**：
+- **30 人同屏容量与高对比度色板**（`src/js/core/state.js`、`src/js/ui/importers.js`、`src/js/app.js`）：
+  - 移除原 5 人硬上限，扩展 `MAX_RUNNERS = 30`；内置 20 色定向底图高对比度调色板 `RUNNER_PALETTE`，第 21–30 名按黄金角确定性生成 `#rrggbb` 唯一色。
+- **多 GPX 共享 ENU 原点修复**（`src/js/core/parsers.js`、`src/js/ui/importers.js`）：
+  - `parseGpxXml(xmlText, name, refOrigin)` 支持复用首条 GPX 的 `(lat0, lon0)` 原点，确保批量导入多条真实轨迹时只需对齐首条即可全部同步落位。
+- **第一性原理实时 PK 排行榜**（`src/js/core/metrics.js`、`src/js/ui/panels.js`、`src/js/export/video-export.js`）：
+  - 新增 `computeLivePkStandings()`：分段同步模式下已完成者优先按耗时升序、进行中者按距目标点直线剩余距离升序（避免绕路迷路选手误排前）；全程模式按已过点序及剩余距离排序；
+  - 地图左上角实时榜支持可滚动列表与 6 人以上一键收起/展开（收起显示前 5 + 主选手）；导出视频 HUD 按人数自动切换 1–2 列紧凑布局并显示 `+N` 汇总。
+- **二维标签防重叠与拥挤度缩放**（`src/js/render/scene-renderer.js`）：
+  - 多人同屏（6+/10+）自动缩小箭头与收窄白边以保持等高线通透；所有选手姓名牌先画箭头再做多环 AABB 碰撞避让（主选手优先占位，外拉标签自动绘制细引线）。
+- **可扩展 PK 管理面板与多行静态图例**（`src/index.html`、`src/css/app.css`、`src/js/ui/panels.js`、`src/js/export/static-export.js`）：
+  - 新增 `可见/总数` 计数、`全选 / 前5名 / 仅主选手` 快捷筛选、行内 `<input type="color">` 改色、滚动选手列表及首列吸顶差值矩阵；
+  - 静态高清 PNG 导出底栏支持多行自动换行图例并动态增高画布高度，15–30 人零裁切不压水印。
+
 ## v1.3.0 — 2026-12-28
 
 **第一性原理对抗性审计与重构：多模型 AI 识图、播放/导出能力彻底对齐与三项深层 bug 修复**：

@@ -161,6 +161,34 @@ window.addEventListener('load', () => {
       for (let i = 0; i < binStr.length; i++) u8[i] = binStr.charCodeAt(i);
       await fetch('/static_png', { method: 'POST', body: u8 });
 
+      // Test v1.4.0 Mass-PK: 15 runners, presets (top5/solo/all), multi-row static PNG footer
+      const maxRunnersOk = api.MAX_RUNNERS === 30;
+      const baseR = JSON.parse(JSON.stringify(api.state.runners[0]));
+      const origRunners = api.state.runners;
+      const origPrimary = api.state.primaryRunnerIdx;
+      const mass15 = Array.from({ length: 15 }, (_, idx) => {
+        const clone = JSON.parse(JSON.stringify(baseR));
+        clone.id = 'm' + idx;
+        clone.tag = 'Runner' + (idx + 1);
+        clone.visible = true;
+        clone.legs = clone.legs.map(l => ({ ...l, dt: l.dt + idx * 12 }));
+        return clone;
+      });
+      api.state.runners = mass15;
+      api.state.primaryRunnerIdx = 0;
+      api.renderPkPanel();
+      const sm15 = api.exportStaticTrackMapPng(true);
+      const multiRowFooterOk = sm15.height > sm.height;
+      api.setPkVisibilityPreset('top5');
+      const presetTop5Ok = api.state.runners.filter(r => r.visible).length === 5;
+      api.setPkVisibilityPreset('solo');
+      const presetSoloOk = api.state.runners.filter(r => r.visible).length === 1;
+      api.setPkVisibilityPreset('all');
+      const presetAllOk = api.state.runners.filter(r => r.visible).length === 15;
+      api.state.runners = origRunners;
+      api.state.primaryRunnerIdx = origPrimary;
+      api.renderPkPanel();
+
       api.setLang('en');
       const enTitle = document.getElementById('tabBtnExport').textContent;
       api.setLang('zh');
@@ -296,6 +324,11 @@ window.addEventListener('load', () => {
         doneOk,
         receiptAlignOk,
         customPlaySpeedOk,
+        maxRunnersOk,
+        multiRowFooterOk,
+        presetTop5Ok,
+        presetSoloOk,
+        presetAllOk,
         followZoomOk,
         legFixedOk,
         legApproachOk,
@@ -412,6 +445,9 @@ window.addEventListener('load', () => {
         assert rep['doneOk'], f'btnAlignDone exit failed: {rep}'
         assert rep['receiptAlignOk'], f'receipt alignment workflow failed: {rep}'
         assert rep['customPlaySpeedOk'], f'custom playback speed failed: {rep}'
+        assert rep['maxRunnersOk'], f'MAX_RUNNERS != 30: {rep}'
+        assert rep['multiRowFooterOk'], f'multi-row static PNG footer did not expand: {rep}'
+        assert rep['presetTop5Ok'] and rep['presetSoloOk'] and rep['presetAllOk'], f'PK presets failed: {rep}'
         assert rep['followZoomOk'], f'follow mode zoom failed: {rep}'
         assert rep['legFixedOk'] and rep['legApproachOk'], f'live tripod camera modes failed: {rep}'
         print('PASS  web E2E report:', rep)

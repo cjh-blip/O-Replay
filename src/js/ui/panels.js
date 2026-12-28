@@ -9,7 +9,7 @@ import {
   getGlobalMaxTime, fmtTime, fmtPaceFromSpeed, fmtPaceFromSec,
 } from '../core/state.js';
 import { drawProfile } from '../render/profile-renderer.js';
-import { buildPkComparison } from '../core/metrics.js';
+import { buildPkComparison, computeLivePkStandings } from '../core/metrics.js';
 import { updateVideoMetaAndPreview } from '../export/video-export.js';
 
 let _ctx = null;
@@ -102,21 +102,45 @@ export function updateHUD() {
   const vis = getVisibleRunners();
   const pkEl = document.getElementById('hudPkBoard');
   if (vis.length > 1 && pkEl) {
-    const selLeg = state.selectedLegIdx;
-    const rows = vis.map(r => {
-      const rt = getRunnerTimeAtGlobal(r, state.currentTime, selLeg, state.pkSyncMode);
-      const st = getInterpolatedState(r.track, rt);
-      const d0 = (selLeg !== null && state.pkSyncMode === 'leg' && r.legs?.[selLeg]) ? r.track[r.legs[selLeg].i1][3] : 0;
-      return { r, d: Math.max(0, (st.pt[3] || 0) - d0) };
-    }).sort((a, b) => b.d - a.d);
-    const leaderD = rows[0].d;
-    pkEl.innerHTML = rows.map((row, idx) => `
-      <div class="pk-hud-row">
-        <span class="pk-dot" style="background:${sanitizeColor(row.r.color)}"></span>
-        <span>${idx + 1}. ${escapeHtml(row.r.tag)}</span>
-        <span class="pk-gap">${idx === 0 ? Math.round(row.d) + 'm' : '-' + Math.round(leaderD - row.d) + 'm'}</span>
+    const prevList = pkEl.querySelector('.pk-hud-list');
+    const prevScroll = prevList ? prevList.scrollTop : 0;
+    const standings = computeLivePkStandings(vis, state.currentTime, state.selectedLegIdx, state.pkSyncMode, state.course);
+    const primary = getPrimaryRunner();
+    const canCollapse = standings.length > 6;
+    const shown = (canCollapse && state.pkBoardCollapsed)
+      ? (() => {
+          const top = standings.slice(0, 5);
+          if (primary && !top.some(it => it.r === primary)) {
+            const pIdx = standings.findIndex(it => it.r === primary);
+            if (pIdx >= 0) top.push({ ...standings[pIdx], rankOverride: pIdx + 1 });
+          }
+          return top;
+        })()
+      : standings;
+
+    const headHtml = canCollapse ? `
+      <div class="pk-hud-head">
+        <span>${escapeHtml(t(state.lang, 'pk.boardTitle'))} · ${standings.length}</span>
+        <button id="btnTogglePkBoard" type="button" class="pk-hud-toggle">${escapeHtml(t(state.lang, state.pkBoardCollapsed ? 'pk.expand' : 'pk.collapse'))}</button>
       </div>
-    `).join('');
+    ` : '';
+    const rowsHtml = shown.map((item, idx) => {
+      const rank = item.rankOverride || (idx + 1);
+      return `
+      <div class="pk-hud-row">
+        <span class="pk-dot" style="background:${sanitizeColor(item.r.color)}"></span>
+        <span class="pk-hud-name">${rank}. ${escapeHtml(item.r.tag)}</span>
+        <span class="pk-gap ${item.finished ? 'pk-fin' : ''}">${escapeHtml(item.badge)}</span>
+      </div>`;
+    }).join('');
+    pkEl.innerHTML = `${headHtml}<div class="pk-hud-list">${rowsHtml}</div>`;
+    const newList = pkEl.querySelector('.pk-hud-list');
+    if (newList && prevScroll > 0) newList.scrollTop = prevScroll;
+    pkEl.querySelector('#btnTogglePkBoard')?.addEventListener('click', e => {
+      e.stopPropagation();
+      state.pkBoardCollapsed = !state.pkBoardCollapsed;
+      updateHUD();
+    });
   }
 }
 
@@ -146,24 +170,67 @@ export function renderLegsTable() {
   });
 }
 
+export function setPkVisibilityPreset(mode) {
+  if (!state.runners.length) return;
+  if (mode === 'all') {
+    for (const r of state.runners) r.visible = true;
+  } else if (mode === 'solo') {
+    state.runners.forEach((r, i) => { r.visible = (i === state.primaryRunnerIdx); });
+  } else if (mode === 'top5') {
+    const legIdx = state.selectedLegIdx;
+    const ranked = state.runners.map((r, i) => ({
+      i,
+      metric: (legIdx !== null && r.legs?.[legIdx]) ? r.legs[legIdx].dt : (r.meta?.total_time || Infinity),
+    })).sort((a, b) => a.metric - b.metric);
+    const keep = new Set(ranked.slice(0, 5).map(x => x.i));
+    state.runners.forEach((r, i) => { r.visible = keep.has(i); });
+  }
+  updateHeaderAndMeta();
+  renderPkPanel();
+  updateHUD();
+  updateVideoMetaAndPreview(getMapImg(), getMapCanvas());
+}
+
 export function renderPkPanel() {
+  const countEl = document.getElementById('pkCountBadge');
+  if (countEl) countEl.textContent = `${getVisibleRunners().length}/${state.runners.length}`;
   const rosterEl = document.getElementById('pkRosterList');
-  rosterEl.innerHTML = state.runners.map((r, idx) => `
+  rosterEl.innerHTML = state.runners.map((r, idx) => {
+    const selLeg = state.selectedLegIdx !== null ? r.legs?.[state.selectedLegIdx] : null;
+    const metaTxt = selLeg
+      ? `${fmtTime(selLeg.dt)} · ${Math.round(selLeg.act_d)}m`
+      : `${fmtTime(r.meta?.total_time)} · ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}k`;
+    return `
     <div class="pk-card">
       <input type="checkbox" data-pk-vis="${idx}" ${r.visible ? 'checked' : ''} title="Show/Hide" />
-      <span class="pk-color-swatch" style="background:${sanitizeColor(r.color)}"></span>
+      <input type="color" class="pk-color-inp" data-pk-color="${idx}" value="${sanitizeColor(r.color)}" title="Color" />
       <input class="pk-tag-inp" data-pk-tag="${idx}" value="${escapeHtml(r.tag)}" maxlength="12" />
-      <span class="pk-meta mono">${fmtTime(r.meta?.total_time)} · ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}k</span>
+      <span class="pk-meta mono">${metaTxt}</span>
       <button class="pk-mini-btn ${idx === state.primaryRunnerIdx ? 'active' : ''}" data-pk-prim="${idx}" title="Set primary">★</button>
       ${state.runners.length > 1 ? `<button class="pk-mini-btn" data-pk-del="${idx}" title="Remove">✕</button>` : ''}
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 
   rosterEl.querySelectorAll('[data-pk-vis]').forEach(el => {
     el.addEventListener('change', e => {
       state.runners[+e.target.dataset.pkVis].visible = e.target.checked;
       updateHeaderAndMeta();
       renderPkPanel();
+      updateHUD();
+      updateVideoMetaAndPreview(getMapImg(), getMapCanvas());
+    });
+  });
+  rosterEl.querySelectorAll('[data-pk-color]').forEach(el => {
+    el.addEventListener('input', e => {
+      const i = +e.target.dataset.pkColor;
+      state.runners[i].color = sanitizeColor(e.target.value, state.runners[i].color);
+      const ths = document.querySelectorAll('#pkThead th');
+      // Refresh matrix header colors and HUD
+      const cmp = buildPkComparison(state.runners);
+      if (ths.length === cmp.runners.length + 1) {
+        cmp.runners.forEach((cr, ci) => { ths[ci + 1].style.color = sanitizeColor(cr.color); });
+      }
+      updateHUD();
       updateVideoMetaAndPreview(getMapImg(), getMapCanvas());
     });
   });

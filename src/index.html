@@ -233,8 +233,16 @@
           <div id="tabPk" class="tab-pane hidden">
             <div class="box-section">
               <div class="box-title">
-                <span data-i18n="pk.rosterTitle">参赛选手（最多 5 人同屏）</span>
+                <span data-i18n="pk.rosterTitle">参赛选手（最多 30 人同屏）</span>
                 <button id="btnAddPkRunner" class="btn-chip" type="button" data-i18n="pk.add">+ 添加轨迹</button>
+              </div>
+              <div class="pk-roster-tools">
+                <span id="pkCountBadge" class="pk-count-badge mono">0/0</span>
+                <div class="pk-tool-btns">
+                  <button id="btnPkShowAll" class="pk-mini-btn" type="button" data-i18n="pk.showAll">全选</button>
+                  <button id="btnPkTop5" class="pk-mini-btn" type="button" data-i18n="pk.top5">前5名</button>
+                  <button id="btnPkSolo" class="pk-mini-btn" type="button" data-i18n="pk.solo">仅主选手</button>
+                </div>
               </div>
               <div id="pkRosterList" class="pk-roster"></div>
               <div class="pk-sync-row">
@@ -248,7 +256,7 @@
 
             <div class="box-section">
               <div class="box-title"><span data-i18n="pk.matrixTitle">分段对比差值表（相对最快）</span></div>
-              <div class="table-wrap">
+              <div class="table-wrap pk-matrix-wrap">
                 <table class="data-table" id="pkTable">
                   <thead id="pkThead"></thead>
                   <tbody id="pkTbody"></tbody>

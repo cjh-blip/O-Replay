@@ -5,7 +5,7 @@ import {
   showToast, setStatus, triggerDownload, openModal, closeModal, getLastModalPayload,
 } from './ui/dom-utils.js';
 import {
-  RUNNER_PALETTE, state, getPrimaryRunner, getVisibleRunners,
+  MAX_RUNNERS, getRunnerColor, state, getPrimaryRunner, getVisibleRunners,
   getInterpolatedState, getRunnerTimeAtGlobal, getGlobalMaxTime,
 } from './core/state.js';
 import { parseOsimCourseJson, parseOsimReplayJson } from './core/parsers.js';
@@ -21,7 +21,7 @@ import { exportStaticTrackMapPng, buildOfflineHtmlString } from './export/static
 import { installOsimBridge, getLaunchParams } from './integration/osim-bridge.js';
 import {
   configurePanelsContext, refreshAllViews, refreshProfileCanvas, updateHUD,
-  renderPkPanel, selectLeg, clearSelectedLeg, switchTab,
+  renderPkPanel, setPkVisibilityPreset, selectLeg, clearSelectedLeg, switchTab,
 } from './ui/panels.js';
 import {
   fitBox, applyViewPreset, zoomViewportBy, drawMap, setPickMode, bindMapInteractions, bindProfileInteractions,
@@ -290,6 +290,9 @@ function bindEvents() {
     switchTab('import');
     document.getElementById('fileTrackInput').click();
   });
+  document.getElementById('btnPkShowAll')?.addEventListener('click', () => setPkVisibilityPreset('all'));
+  document.getElementById('btnPkTop5')?.addEventListener('click', () => setPkVisibilityPreset('top5'));
+  document.getElementById('btnPkSolo')?.addEventListener('click', () => setPkVisibilityPreset('solo'));
 
   // Import & Align
   document.getElementById('inpRaceTitle').addEventListener('input', e => {
@@ -614,9 +617,9 @@ function bindEvents() {
       Object.assign(state.course, c);
     }
     if (Array.isArray(msg.replayJsons) && msg.replayJsons.length) {
-      state.runners = msg.replayJsons.slice(0, 5).map((obj, idx) => {
+      state.runners = msg.replayJsons.slice(0, MAX_RUNNERS).map((obj, idx) => {
         const rr = parseOsimReplayJson(obj, state.course.imgW, state.course.imgH, state.course.mapWidthM, state.course.mapHeightM, `Runner ${idx + 1}`);
-        rr.color = RUNNER_PALETTE[idx % RUNNER_PALETTE.length];
+        rr.color = getRunnerColor(idx);
         rr.visible = true;
         rr.slowZones = detectSlowZones(rr.track, rr.scalePxPerM || state.course.scalePxPerM);
         return rr;
@@ -642,6 +645,8 @@ window.__OREPLAY__ = {
   exportStaticTrackMapPng: clean => exportStaticTrackMapPng(mapImg, clean),
   buildOfflineHtmlString: mapUrl => buildOfflineHtmlString(mapUrl),
   renderPkPanel,
+  setPkVisibilityPreset,
+  MAX_RUNNERS,
   setLang: lang => {
     state.lang = lang;
     applyI18n(lang);
