@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>O-Replay — 定向越野轨迹复盘、PK 对比与视频导出工坊</title>
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 28 28" width="22" height="22">
+            <circle cx="14" cy="14" r="11" fill="none" stroke="#f8fafc" stroke-width="2.2" />
+            <path d="M9 19 L14 6 L19 19 L14 15.5 Z" fill="#ef4444" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <div class="brand-row">
+            <span class="brand-name">O-Replay</span>
+            <span id="hdrTitle" class="hdr-title">青石岭 · 中距离示范赛</span>
+          </div>
+          <div id="hdrSub" class="hdr-sub">1:10,000 · O-SIM Demo</div>
+        </div>
+      </div>
+
+      <div class="hdr-metrics">
+        <div class="metric-chip"><span data-i18n="metric.time">总用时</span><strong id="kpiTime">--:--</strong></div>
+        <div class="metric-chip"><span data-i18n="metric.dist">实跑</span><strong id="kpiDist">-- km</strong></div>
+        <div class="metric-chip"><span data-i18n="metric.climb">爬升</span><strong id="kpiClimb">-- m</strong></div>
+        <div class="metric-chip" id="kpiHrWrap"><span data-i18n="metric.hr">均心率</span><strong id="kpiHr">-- bpm</strong></div>
+        <div class="metric-chip hidden" id="kpiReadWrap"><span data-i18n="metric.reading">读图</span><strong id="kpiRead">--</strong></div>
+        <button id="btnLangToggle" class="lang-btn" type="button" title="Switch Language">EN</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left: Map + Transport + Profile -->
+      <section class="stage-col">
+        <!-- Map Toolbar -->
+        <div class="map-toolbar">
+          <div class="toolbar-group">
+            <button id="btnViewFull" class="tool-btn active" type="button" data-i18n="view.full">全图</button>
+            <button id="btnViewFollow" class="tool-btn" type="button" data-i18n="view.follow">跟随</button>
+            <button id="btnViewA" class="tool-btn hidden" type="button">Map A</button>
+            <button id="btnViewB" class="tool-btn hidden" type="button">Map B</button>
+          </div>
+          <div class="toolbar-group">
+            <select id="selColorMode" class="ctrl-select" title="Color mode">
+              <option value="auto" data-i18n="color.auto">智能配色（单人热力/多人分色）</option>
+              <option value="runner" data-i18n="color.runner">选手专属色</option>
+              <option value="pace" data-i18n="color.pace">配速热力</option>
+              <option value="hr" data-i18n="color.hr">心率热力</option>
+            </select>
+            <select id="selTrailMode" class="ctrl-select" title="Trail display">
+              <option value="full" data-i18n="trail.full">全程+已跑高亮</option>
+              <option value="progress" data-i18n="trail.progress">仅已跑轨迹</option>
+              <option value="comet" data-i18n="trail.comet">彗星尾 (60s)</option>
+            </select>
+          </div>
+          <div class="toolbar-group checks-group">
+            <label class="chk-pill"><input id="chkOverprint" type="checkbox" checked /><span data-i18n="chk.overprint">紫线</span></label>
+            <label class="chk-pill"><input id="chkSlowZones" type="checkbox" checked /><span data-i18n="chk.slow">失误圈</span></label>
+            <label class="chk-pill"><input id="chkSplitLabels" type="checkbox" checked /><span data-i18n="chk.splits">打卡时间</span></label>
+            <label class="chk-pill"><input id="chkStraightRef" type="checkbox" checked /><span data-i18n="chk.straight">直线参考</span></label>
+            <label class="chk-pill"><input id="chkRunnerTag" type="checkbox" checked /><span data-i18n="chk.tag">代号</span></label>
+          </div>
+        </div>
+
+        <!-- Map Canvas Card -->
+        <div class="map-wrap" id="mapWrap">
+          <canvas id="mapCanvas"></canvas>
+
+          <!-- Floating Top HUD inside Map -->
+          <div class="map-hud-top">
+            <div class="hud-pill hud-leg-pill">
+              <span id="hudMapBadge" class="badge-map">O-SIM</span>
+              <span id="hudLeg" class="hud-leg">--</span>
+              <span id="hudTime" class="hud-time mono">00:00</span>
+            </div>
+            <div id="hudStatsPill" class="hud-pill hud-stats-pill mono">
+              <span id="hudStats">--</span>
+            </div>
+          </div>
+
+          <!-- Floating PK Live Standings -->
+          <div id="hudPkBoard" class="hud-pk-board hidden"></div>
+
+          <!-- Map Floating Controls (Right) -->
+          <div class="map-fab-col">
+            <button id="btnMapFs" class="map-fab" type="button" data-i18n-title="map.fullscreen" title="全屏">⛶</button>
+            <button id="btnZoomIn" class="map-fab" type="button" title="Zoom In">+</button>
+            <button id="btnZoomOut" class="map-fab" type="button" title="Zoom Out">−</button>
+            <button id="btnResetView" class="map-fab" type="button" title="Reset View">↺</button>
+          </div>
+
+          <!-- Pick-mode banner -->
+          <div id="pickBanner" class="pick-banner hidden"></div>
+
+          <!-- Legend strip bottom-left -->
+          <div id="paceLegend" class="pace-legend">
+            <span data-i18n="legend.pace">配速</span>
+            <span class="mono">4'30"</span>
+            <span class="pace-bar"></span>
+            <span class="mono">14'00"+</span>
+          </div>
+
+          <!-- Selected leg pill bottom-right -->
+          <div id="selectedLegBadge" class="sel-leg-badge hidden">
+            <span id="selectedLegText"></span>
+            <button id="btnClearLeg" type="button" data-i18n="leg.clear">取消</button>
+          </div>
+
+          <!-- Toast -->
+          <div id="toast" class="toast hidden"></div>
+        </div>
+
+        <!-- Playback Bar -->
+        <div class="transport-card">
+          <div class="transport-row">
+            <button id="btnPlayPause" class="btn-play" type="button">▶ <span data-i18n="btn.play">播放</span></button>
+            <div class="speed-group">
+              <button class="spd-btn" data-spd="1" type="button">1×</button>
+              <button class="spd-btn" data-spd="10" type="button">10×</button>
+              <button class="spd-btn active" data-spd="20" type="button">20×</button>
+              <button class="spd-btn" data-spd="40" type="button">40×</button>
+              <button class="spd-btn" data-spd="100" type="button">100×</button>
+            </div>
+            <span id="timeCur" class="mono time-read">00:00</span>
+            <input id="rngScrub" class="scrub-slider" type="range" min="0" max="1000" value="0" />
+            <span id="timeTot" class="mono time-read">00:00</span>
+            <select id="selPkSync" class="ctrl-select pk-sync-sel hidden" title="PK Sync">
+              <option value="race" data-i18n="pk.syncRace">同枪起跑</option>
+              <option value="leg" data-i18n="pk.syncLeg">分段起点对齐</option>
+            </select>
+          </div>
+          <div class="profile-wrap">
+            <canvas id="profileCanvas"></canvas>
+            <div class="profile-legend">
+              <span class="lg-dot" style="background:#059669"></span><span data-i18n="prof.speed">速度</span>
+              <span class="lg-dot" style="background:#ef4444"></span><span data-i18n="prof.hr">心率</span>
+              <span class="lg-dot" style="background:#94a3b8"></span><span data-i18n="prof.ele">海拔</span>
+              <span class="prof-hint" data-i18n="prof.hint">（点击或拖动跳转）</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Dock Panel -->
+      <aside class="dock-col">
+        <nav class="dock-tabs">
+          <button id="tabBtnLegs" class="dock-tab active" data-tab="legs" type="button" data-i18n="tab.legs">分段</button>
+          <button id="tabBtnPk" class="dock-tab" data-tab="pk" type="button" data-i18n="tab.pk">PK对比</button>
+          <button id="tabBtnInsights" class="dock-tab" data-tab="insights" type="button" data-i18n="tab.insights">复盘</button>
+          <button id="tabBtnImport" class="dock-tab" data-tab="import" type="button" data-i18n="tab.import">导入</button>
+          <button id="tabBtnExport" class="dock-tab" data-tab="export" type="button" data-i18n="tab.export">导出/视频</button>
+        </nav>
+
+        <div class="dock-body">
+          <!-- TAB: LEGS -->
+          <div id="tabLegs" class="tab-pane">
+            <div class="pane-head">
+              <span class="pane-sub" data-i18n="legs.tip">点击任意分段聚焦查看 / 导视频</span>
+              <select id="selLegSort" class="ctrl-select">
+                <option value="order" data-i18n="sort.order">按点序</option>
+                <option value="dt" data-i18n="sort.dt">按耗时</option>
+                <option value="detour" data-i18n="sort.detour">按绕行率</option>
+                <option value="low" data-i18n="sort.low">按低速</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="th.leg">分段</th>
+                    <th data-i18n="th.time">耗时</th>
+                    <th data-i18n="th.dist">实/直</th>
+                    <th data-i18n="th.detour">绕行</th>
+                    <th data-i18n="th.pace">配速</th>
+                  </tr>
+                </thead>
+                <tbody id="legsTbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- TAB: PK COMPARISON -->
+          <div id="tabPk" class="tab-pane hidden">
+            <div class="box-section">
+              <div class="box-title">
+                <span data-i18n="pk.rosterTitle">参赛选手（最多 5 人同屏）</span>
+                <button id="btnAddPkRunner" class="btn-chip" type="button" data-i18n="pk.add">+ 添加轨迹</button>
+              </div>
+              <div id="pkRosterList" class="pk-roster"></div>
+              <div class="pk-sync-row">
+                <span class="field-lbl" data-i18n="pk.syncLabel">同步基准</span>
+                <div class="seg-btns">
+                  <button id="btnSyncRace" class="seg-btn active" type="button" data-i18n="pk.syncRace">同枪起跑</button>
+                  <button id="btnSyncLeg" class="seg-btn" type="button" data-i18n="pk.syncLeg">分段起点对齐</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="pk.matrixTitle">分段对比差值表（相对最快）</span></div>
+              <div class="table-wrap">
+                <table class="data-table" id="pkTable">
+                  <thead id="pkThead"></thead>
+                  <tbody id="pkTbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB: INSIGHTS -->
+          <div id="tabInsights" class="tab-pane hidden">
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="ins.overview">主选手数据总览</span></div>
+              <p id="insightsSummary" class="muted-text">--</p>
+              <div id="osimExtraStats" class="extra-stats hidden"></div>
+            </div>
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="ins.keyLegs">重点复盘分段</span></div>
+              <div id="insightsList" class="insights-list"></div>
+            </div>
+            <div class="box-section demo-credit-box">
+              <div class="box-title"><span data-i18n="ins.credits">演示数据与开源致谢</span></div>
+              <p class="muted-text" data-i18n="ins.creditsText">默认青石岭底图与示范路线由 O-SIM 合作提供（素材版权归原作者所有，不适用代码 MIT 许可），两条演示 PK 轨迹为程序合成，仅用于功能展示；真实比赛地图与 GPX 均在您的浏览器本地处理，不会上传任何服务器。</p>
+            </div>
+          </div>
+
+          <!-- TAB: IMPORT & ALIGN -->
+          <div id="tabImport" class="tab-pane hidden">
+            <div class="box-section">
+              <div class="box-title">
+                <span data-i18n="imp.quickTitle">1. 载入地图与数据（纯本地）</span>
+                <button id="btnLoadDemo" class="btn-chip" type="button" data-i18n="imp.reloadDemo">恢复青石岭 Demo</button>
+              </div>
+              <label class="field-lbl" data-i18n="imp.raceTitle">比赛标题</label>
+              <input id="inpRaceTitle" class="ctrl-input" type="text" placeholder="例如：2026 森林中距离" />
+              <div class="file-grid">
+                <label class="file-btn">
+                  <input id="fileMapInput" type="file" accept="image/*" hidden />
+                  <span data-i18n="imp.mapBtn">上传地图图片</span>
+                </label>
+                <label class="file-btn">
+                  <input id="fileTrackInput" type="file" accept=".gpx,.json" multiple hidden />
+                  <span data-i18n="imp.trackBtn">导入 GPX / O-SIM JSON</span>
+                </label>
+                <label class="file-btn">
+                  <input id="fileCourseInput" type="file" accept=".json,.ppen,.xml" hidden />
+                  <span data-i18n="imp.courseBtn">导入路线（O-SIM / .ppen / IOF）</span>
+                </label>
+                <button id="btnStartBlank" class="file-btn file-btn-alt" type="button" data-i18n="imp.blank">清空新建比赛</button>
+              </div>
+              <p id="importStatus" class="status-note hidden"></p>
+            </div>
+
+            <div class="box-section">
+              <div class="box-title">
+                <span data-i18n="imp.alignTitle">2. 地图对齐（仅真实 GPX 需要）</span>
+              </div>
+              <p class="hint-text" data-i18n="imp.alignTip">拖入 O-SIM 实跑回放 JSON 可免标定零秒直出；真实 GPX 请添加 ≥2 个锚点完成对齐（≥3 点启用仿射变换）。</p>
+              <div class="anchor-ctrl-row">
+                <input id="inpAnchorId" class="ctrl-input" type="text" value="S" style="width:62px" placeholder="ID" />
+                <button id="btnPickAnchor" class="btn-primary-sm" type="button" data-i18n="imp.pickAnchor">拾取对齐锚点</button>
+              </div>
+              <div id="anchorList" class="mini-list"></div>
+              <div id="anchorFitInfo" class="fit-info">--</div>
+            </div>
+
+            <div class="box-section">
+              <div class="box-title">
+                <span data-i18n="imp.dpTitle">3. 快速点图自动吸点分段</span>
+              </div>
+              <p class="hint-text" data-i18n="imp.dpTip">对齐地图后，无需拖时间轴！只需按顺序点选地图上的 S → 1 → 2 → … → F（或先导入 O-SIM/.ppen 路线），点击「自动吸点分段」即可跑单调 DP 自动匹配打卡时刻。</p>
+              <div class="anchor-ctrl-row">
+                <button id="btnPickCoursePt" class="btn-primary-sm" type="button" data-i18n="imp.pickPt">开始点图加点</button>
+                <button id="btnClearCoursePts" class="btn-outline-sm" type="button" data-i18n="imp.clearPts">清空草稿点</button>
+                <button id="btnRunDpSnap" class="btn-accent-sm" type="button" data-i18n="imp.runDp">自动吸点分段</button>
+              </div>
+              <div id="dpStatus" class="fit-info"></div>
+            </div>
+
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="imp.styleTitle">显示微调</span></div>
+              <div class="slider-row">
+                <span data-i18n="imp.lineW">轨迹线宽</span>
+                <input id="rngLineW" type="range" min="2" max="14" step="0.5" value="5" />
+                <span id="valLineW" class="mono">5.0 px</span>
+              </div>
+              <div class="slider-row">
+                <span data-i18n="imp.arrowSz">箭头大小</span>
+                <input id="rngArrowSz" type="range" min="0.7" max="1.6" step="0.05" value="1.0" />
+                <span id="valArrowSz" class="mono">1.0×</span>
+              </div>
+              <div class="slider-row">
+                <span data-i18n="imp.tagLabel">主选手代号</span>
+                <input id="inpRunnerTag" class="ctrl-input" type="text" maxlength="14" value="RED" style="flex:1" />
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB: EXPORT & VIDEO -->
+          <div id="tabExport" class="tab-pane hidden">
+            <!-- Video Export Card (v2.1 Tripod-Locked) -->
+            <div class="box-section video-card">
+              <div class="box-title video-card-title">
+                <span data-i18n="vid.title">一键导出轨迹视频 (MP4)</span>
+                <span class="pill-offline" data-i18n="vid.badge">纯离线录制 · Camera v2.1</span>
+              </div>
+
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-lbl" data-i18n="vid.scope">导出范围</label>
+                  <select id="selVidScope" class="ctrl-select full-w">
+                    <option value="full" data-i18n="vid.scopeFull">全程轨迹</option>
+                    <option value="leg" data-i18n="vid.scopeLeg">当前选中分段</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-lbl" data-i18n="vid.cam">运镜模式</label>
+                  <select id="selVidCam" class="ctrl-select full-w">
+                    <option value="leg_fixed" selected data-i18n="vid.camFixed">分段定机位（过点切换）</option>
+                    <option value="leg_approach" data-i18n="vid.camApproach">分段定机位 + 入点放大</option>
+                    <option value="follow" data-i18n="vid.camFollow">箭头紧跟（可控倍率）</option>
+                    <option value="full" data-i18n="vid.camFull">全景固定</option>
+                    <option value="current" data-i18n="vid.camCurrent">当前视角</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-lbl" data-i18n="vid.aspect">画幅比例</label>
+                  <select id="selVidAspect" class="ctrl-select full-w">
+                    <option value="16:9" data-i18n="vid.aspect169">16:9 横屏</option>
+                    <option value="9:16" data-i18n="vid.aspect916">9:16 竖屏</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-lbl" data-i18n="vid.qualSpeed">画质 / 倍速</label>
+                  <div class="inline-pair">
+                    <select id="selVidQuality" class="ctrl-select" style="width:46%">
+                      <option value="1080">1080p</option>
+                      <option value="720" selected>720p</option>
+                    </select>
+                    <select id="selVidSpeed" class="ctrl-select" style="flex:1">
+                      <option value="5">5×</option>
+                      <option value="10">10×</option>
+                      <option value="20">20×</option>
+                      <option value="30" selected>30×</option>
+                      <option value="40">40×</option>
+                      <option value="60">60×</option>
+                      <option value="100">100×</option>
+                      <option value="200">200×</option>
+                      <option value="custom" data-i18n="vid.speedCustom">自定义</option>
+                    </select>
+                  </div>
+                  <div id="vidSpeedCustomWrap" class="hidden inline-pair" style="margin-top:4px;align-items:center">
+                    <input id="inpVidSpeedCustom" class="ctrl-input" type="number" min="1" max="2000" step="1" value="30" style="flex:1" />
+                    <span class="mono" style="font-size:11px">×</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Zoom Multiplier Control (NO ground width in meters!) -->
+              <div id="vidZoomRow" class="zoom-box">
+                <div class="zoom-box-head">
+                  <span>
+                    <span id="lblVidZoom" data-i18n="vid.zoomMax">最大放大上限</span>
+                    <strong id="valVidZoom" class="mono zoom-val">2.4×</strong>
+                  </span>
+                  <button id="btnSyncVidZoom" class="btn-sync-zoom" type="button" data-i18n="vid.syncZoom">取当前地图大小</button>
+                </div>
+                <input id="rngVidZoom" type="range" min="1.0" max="6.0" step="0.1" value="2.4" class="full-w" />
+              </div>
+
+              <div id="vidEstDuration" class="est-bar">--</div>
+
+              <div class="vid-checks">
+                <label class="chk-line"><input id="chkVidHud" type="checkbox" checked /><span data-i18n="vid.hud">叠加角标 HUD（计时 / 配速心率 / PK 排名）</span></label>
+                <label class="chk-line"><input id="chkVidOutro" type="checkbox" /><span data-i18n="vid.outro">结尾拉远定格全景 2 秒</span></label>
+                <label class="chk-line"><input id="chkVidFrameBox" type="checkbox" checked /><span data-i18n="vid.frameBox">左侧主图显示取景框</span></label>
+              </div>
+
+              <!-- Always-visible live framing preview -->
+              <div class="vid-preview-box">
+                <div class="vid-preview-head">
+                  <span data-i18n="vid.preview">取景预览</span>
+                  <span id="vidPreviewTag" class="vid-preview-tag">16:9 · 分段定机位</span>
+                </div>
+                <div class="vid-preview-stage">
+                  <canvas id="vidPreviewCanvas" width="320" height="180"></canvas>
+                </div>
+              </div>
+
+              <div class="vid-actions">
+                <button id="btnExportVideo" class="btn-record" type="button" data-i18n="vid.btnGo">导出轨迹视频 (MP4)</button>
+                <button id="btnCancelVideo" class="btn-cancel hidden" type="button" data-i18n="vid.btnCancel">取消</button>
+              </div>
+
+              <div id="vidProgressWrap" class="hidden prog-wrap">
+                <div class="prog-track"><div id="vidProgressBar" class="prog-fill"></div></div>
+                <div id="vidProgressText" class="prog-text">--</div>
+              </div>
+              <div id="vidStatus" class="status-note hidden"></div>
+            </div>
+
+            <!-- Static QuickRoute Track Map Export -->
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="exp.staticTitle">静态轨迹图导出 (PNG)</span></div>
+              <div class="vid-checks" style="margin-bottom:6px">
+                <label class="chk-line"><input id="chkStaticClean" type="checkbox" checked /><span data-i18n="exp.staticClean">纯净模式（无打卡气泡与失误圈，外置底栏图例）</span></label>
+              </div>
+              <button id="btnExportStaticPng" class="btn-secondary full-w" type="button" data-i18n="exp.staticBtn">生成高清静态轨迹图 (PNG)</button>
+              <div id="staticStatus" class="status-note hidden"></div>
+            </div>
+
+            <!-- Offline HTML Bundle Export -->
+            <div class="box-section">
+              <div class="box-title"><span data-i18n="exp.htmlTitle">打包离线单文件 (HTML)</span></div>
+              <p class="hint-text" data-i18n="exp.htmlTip">将当前地图、路线与所有选手轨迹打包为单个离线 HTML 文件，发微信群断网也能直接回放和导视频。</p>
+              <button id="btnExportOfflineHtml" class="btn-outline-full" type="button" data-i18n="exp.htmlBtn">导出单文件离线复盘器 (.html)</button>
+              <div id="htmlExportStatus" class="status-note hidden"></div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Export Preview Modal -->
+  <div id="exportModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="modalTitle">导出成功</h3>
+          <p id="modalHint" class="modal-sub"></p>
+        </div>
+        <button id="btnCloseModal" class="modal-close" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <img id="modalImg" class="modal-media hidden" alt="Preview" />
+        <video id="modalVideo" class="modal-media hidden" controls playsinline muted></video>
+      </div>
+      <div class="modal-foot">
+        <button id="btnModalDownload" class="btn-primary-sm" type="button" data-i18n="modal.download">保存文件</button>
+        <button id="btnModalShare" class="btn-outline-sm hidden" type="button" data-i18n="modal.share">系统分享</button>
+        <button id="btnModalClose2" class="btn-outline-sm" type="button" data-i18n="modal.close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

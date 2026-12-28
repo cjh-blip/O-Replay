@@ -1,0 +1,353 @@
+# -*- coding: utf-8 -*-
+"""
+Portable Headless Chromium/Edge E2E verification for O-Replay:
+  1. Test dist/web/ (HTTP) -> ZH/EN toggle, PK table, zero-drift camera assertions,
+     XSS escaping check, offline HTML packer check, clean static PNG export.
+  2. Test dist/O-Replay-Offline.html (file://) -> zero JS errors, demo loaded offline.
+  3. Record a real 720p 16:9 H.264 MP4 on the 932m PK leg 14->15 (44->45) with leg_approach + HUD,
+     verify via ffprobe (if installed).
+
+All temporary outputs go into a system temp directory.
+Pass --update-screenshots to refresh docs/screenshots/* explicitly.
+"""
+import argparse, http.server, json, os, re, shutil, socketserver, subprocess, tempfile, threading, time, urllib.parse
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB_DIR = os.path.join(ROOT, 'dist', 'web')
+OFFLINE_HTML = os.path.join(ROOT, 'dist', 'O-Replay-Offline.html')
+SHOTS_DIR = os.path.join(ROOT, 'docs', 'screenshots')
+
+
+def find_browser():
+    env_b = os.environ.get('OREPLAY_BROWSER', '').strip()
+    if env_b and os.path.exists(env_b):
+        return env_b
+    for name in ('msedge', 'microsoft-edge', 'google-chrome', 'chromium', 'chromium-browser'):
+        p = shutil.which(name)
+        if p:
+            return p
+    candidates = [
+        r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+        r'C:\Program Files\Microsoft\Edge\Application\msedge.exe',
+        r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    raise FileNotFoundError('No Chromium/Edge browser found. Set OREPLAY_BROWSER env var.')
+
+
+def test_offline_file_uri(browser, tmp_dir):
+    probe_js = r'''<script>
+window.__err = [];
+window.addEventListener('error', e => window.__err.push(String(e.message || e)));
+window.addEventListener('load', () => {
+  setTimeout(() => {
+    const r = {
+      runners: window.__OREPLAY__.state.runners.length,
+      imgLoaded: window.__OREPLAY__.state.imgLoaded,
+      legs: window.__OREPLAY__.state.runners[0]?.legs?.length || 0,
+      zoomText: document.getElementById('valVidZoom')?.textContent || '',
+      hdrSub: document.getElementById('hdrSub')?.textContent || '',
+      jsErr: window.__err
+    };
+    const p = document.createElement('pre'); p.id = '__OFF__'; p.textContent = JSON.stringify(r); document.body.appendChild(p);
+  }, 900);
+});
+</script>'''
+    with open(OFFLINE_HTML, 'r', encoding='utf-8') as f:
+        html = f.read()
+    tmp_html = os.path.join(tmp_dir, '_oreplay_offline_probe.html')
+    with open(tmp_html, 'w', encoding='utf-8') as f:
+        idx = html.rfind('</body>')
+        f.write(html[:idx] + probe_js + html[idx:])
+    r = subprocess.run([
+        browser, '--headless=new', '--no-sandbox', '--disable-gpu-sandbox',
+        '--window-size=1440,960', '--virtual-time-budget=4500',
+        '--dump-dom', 'file:///' + tmp_html.replace('\\', '/')
+    ], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=35)
+    m = re.search(r'<pre id="__OFF__">(.*?)</pre>', r.stdout, re.S)
+    assert m, 'Offline probe output missing'
+    data = json.loads(m.group(1).replace('&quot;', '"').replace('&amp;', '&'))
+    assert data['runners'] == 2 and data['imgLoaded'] and data['legs'] == 20 and data['jsErr'] == [], f'Offline FAIL: {data}'
+    assert 'O-SIM' in data['hdrSub'], f'Unexpected header subtitle: {data}'
+    assert re.fullmatch(r'\d+(?:\.\d+)?×', data['zoomText']), f'Zoom label must be multiplier only: {data}'
+    print('PASS  offline file:// O-Replay-Offline.html:', data)
+
+
+def test_web_e2e_and_record_pk_mp4(browser, tmp_dir, update_screenshots):
+    out_shots = SHOTS_DIR if update_screenshots else tmp_dir
+    os.makedirs(out_shots, exist_ok=True)
+    received = {}
+    shot_html_bytes = b''
+
+    E2E_JS = r'''<script>
+window.__err = [];
+window.__xssFired = false;
+window.addEventListener('error', e => window.__err.push(String(e.message || e)));
+window.addEventListener('load', () => {
+  setTimeout(async () => {
+    try {
+      const api = window.__OREPLAY__;
+      // Verify neutral header subtitle & multiplier-only zoom label
+      const hdrSub = document.getElementById('hdrSub')?.textContent || '';
+      const neutralCredit = hdrSub.includes('O-SIM') && !hdrSub.includes('(');
+
+      // Verify XSS escaping in runner tag
+      const origTag = api.state.runners[0].tag;
+      api.state.runners[0].tag = '<img src=x onerror="window.__xssFired=true">';
+      api.renderPkPanel();
+      const xssEscaped = !window.__xssFired && !document.getElementById('pkRosterList').querySelector('img');
+      api.state.runners[0].tag = origTag;
+      api.renderPkPanel();
+
+      // Verify offline HTML packer inlines CSS/JS & updates map src cleanly (parse as DOM so JS source literals don't false-match)
+      const packed = await api.buildOfflineHtmlString('data:image/jpeg;base64,TESTMARKER123');
+      const pdoc = new DOMParser().parseFromString(packed.html, 'text/html');
+      const packedOk = !pdoc.querySelector('link[href="assets/app.css"]') &&
+                       !pdoc.querySelector('script[src="assets/bundle.js"]') &&
+                       !!pdoc.querySelector('style') &&
+                       !!pdoc.querySelector('#__OREPLAY_EMBED__') &&
+                       (pdoc.querySelector('#__OREPLAY_MAP_SRC__')?.textContent || '').includes('TESTMARKER123');
+      const packedDiag = {
+        hasLink: !!pdoc.querySelector('link[href="assets/app.css"]'),
+        hasExtJs: !!pdoc.querySelector('script[src="assets/bundle.js"]'),
+        hasStyle: !!pdoc.querySelector('style'),
+        hasEmbed: !!pdoc.querySelector('#__OREPLAY_EMBED__'),
+        hasMapTag: !!pdoc.querySelector('#__OREPLAY_MAP_SRC__'),
+        mapHasMarker: (pdoc.querySelector('#__OREPLAY_MAP_SRC__')?.textContent || '').includes('TESTMARKER123'),
+        embedLen: (pdoc.querySelector('#__OREPLAY_EMBED__')?.textContent || '').length,
+        hasMarkerRaw: packed.html.includes('TESTMARKER123'),
+      };
+
+      // Select 14->15 (44->45) monster leg + PK leg sync
+      document.getElementById('selPkSync').value = 'leg';
+      document.getElementById('selPkSync').dispatchEvent(new Event('change'));
+      api.selectLeg(14);
+      api.switchTab('export');
+      document.getElementById('selVidScope').value = 'leg';
+      document.getElementById('selVidCam').value = 'leg_fixed';
+      document.getElementById('selVidCam').dispatchEvent(new Event('change'));
+      const L = api.state.runners[0].legs[14];
+      api.state.currentTime = L.t1 + 40;
+      const f1 = api.getCurrentVideoFrameRect();
+      api.state.currentTime = L.t1 + L.dt * 0.5;
+      const f2 = api.getCurrentVideoFrameRect();
+      const fixedDelta = Math.max(Math.abs(f1.x - f2.x), Math.abs(f1.y - f2.y), Math.abs(f1.z - f2.z));
+
+      // Export clean static track map PNG
+      const sm = api.exportStaticTrackMapPng(true);
+      const binStr = atob(sm.dataUrl.split(',')[1]);
+      const u8 = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) u8[i] = binStr.charCodeAt(i);
+      await fetch('/static_png', { method: 'POST', body: u8 });
+
+      api.setLang('en');
+      const enTitle = document.getElementById('tabBtnExport').textContent;
+      api.setLang('zh');
+      const zhTitle = document.getElementById('tabBtnExport').textContent;
+
+      await fetch('/report', { method: 'POST', body: JSON.stringify({
+        runners: api.state.runners.length,
+        legs: api.state.runners[0].legs.length,
+        fixedDelta,
+        enTab: enTitle,
+        zhTab: zhTitle,
+        neutralCredit,
+        xssEscaped,
+        packedOk,
+        packedDiag,
+        zoomLabel: document.getElementById('valVidZoom').textContent,
+        staticSize: [sm.width, sm.height],
+        jsErr: window.__err
+      })});
+
+      // Record real PK video of leg 14->15 (44->45) using leg_approach
+      api.exportTrajectoryVideo({
+        scope: 'leg',
+        camMode: 'leg_approach',
+        aspect: '16:9',
+        quality: '720',
+        speed: 95,
+        zoomMul: 3.8,
+        showHud: true,
+        outroHold: false,
+        silent: true,
+        captureBlobForTest: true
+      });
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        if (window.__lastExportedVideoBlob) {
+          clearInterval(iv);
+          fetch('/video', {
+            method: 'POST',
+            headers: { 'X-Info': encodeURIComponent(JSON.stringify(window.__lastExportedVideoInfo)) },
+            body: window.__lastExportedVideoBlob
+          });
+        } else if (Date.now() - t0 > 24000) {
+          clearInterval(iv);
+          fetch('/err', { method: 'POST', body: 'VIDEO_TIMEOUT' });
+        }
+      }, 200);
+    } catch (e) {
+      fetch('/err', { method: 'POST', body: 'EXC: ' + String(e) });
+    }
+  }, 1100);
+});
+</script>'''
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=WEB_DIR, **kwargs)
+        def do_GET(self):
+            if self.path == '/e2e_probe.html':
+                with open(os.path.join(WEB_DIR, 'index.html'), 'r', encoding='utf-8') as f:
+                    raw = f.read()
+                payload = raw.replace('</body>', E2E_JS + '</body>').encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(payload)
+            elif self.path == '/_shot_tmp.html':
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(shot_html_bytes)
+            else:
+                super().do_GET()
+        def do_POST(self):
+            ln = int(self.headers.get('Content-Length', 0))
+            body = self.rfile.read(ln)
+            if self.path == '/report':
+                received['report'] = json.loads(body.decode('utf-8'))
+            elif self.path == '/static_png':
+                received['static_png'] = body
+            elif self.path == '/video':
+                received['video'] = body
+                received['video_info'] = json.loads(urllib.parse.unquote(self.headers.get('X-Info', '{}')))
+            elif self.path == '/err':
+                received['err'] = body.decode('utf-8', 'replace')
+            self.send_response(200); self.end_headers(); self.wfile.write(b'ok')
+        def log_message(self, *args): pass
+
+    srv = socketserver.TCPServer(('127.0.0.1', 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    try:
+        proc = subprocess.Popen([
+            browser, '--headless=new', '--no-sandbox', '--disable-gpu-sandbox',
+            '--window-size=1440,960',
+            f'http://127.0.0.1:{port}/e2e_probe.html'
+        ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        t0 = time.time()
+        while time.time() - t0 < 32:
+            if 'video' in received or 'err' in received:
+                break
+            time.sleep(0.3)
+        proc.terminate()
+        try: proc.wait(timeout=5)
+        except Exception: proc.kill()
+
+        assert 'err' not in received, f'E2E error: {received["err"]}'
+        assert 'report' in received and 'video' in received and 'static_png' in received, 'Missing E2E payloads'
+        rep = received['report']
+        assert rep['jsErr'] == [] and rep['fixedDelta'] == 0 and rep['runners'] == 2, f'Report assertion fail: {rep}'
+        assert rep['neutralCredit'], f'Unexpected header subtitle in DOM: {rep}'
+        assert re.fullmatch(r'\d+(?:\.\d+)?×', rep['zoomLabel']), f'Zoom label must be multiplier only: {rep}'
+        assert rep['xssEscaped'], f'XSS escaping check failed: {rep}'
+        assert rep['packedOk'], f'Offline HTML packer check failed: {rep}'
+        print('PASS  web E2E report:', rep)
+
+        # Save static clean track map PNG + lightweight JPEG
+        sm_path = os.path.join(tmp_dir, 'demo_static_track_map.png')
+        with open(sm_path, 'wb') as f: f.write(received['static_png'])
+        if update_screenshots:
+            from PIL import Image
+            im_sm = Image.open(sm_path).convert('RGB')
+            jpg_w = 1400
+            jpg_h = round(im_sm.height * (jpg_w / im_sm.width))
+            sm_jpg = os.path.join(out_shots, 'demo_static_track_map.jpg')
+            im_sm.resize((jpg_w, jpg_h), Image.Resampling.LANCZOS).save(sm_jpg, 'JPEG', quality=86, optimize=True)
+            print(f'Updated {sm_jpg} ({os.path.getsize(sm_jpg)/1024:.1f} KB)')
+
+        # Save video & verify with ffprobe if available
+        vid_path = os.path.join(tmp_dir, 'oreplay_pk_leg.mp4')
+        with open(vid_path, 'wb') as f: f.write(received['video'])
+        if shutil.which('ffprobe'):
+            rp = subprocess.run(['ffprobe', '-v', 'error', '-show_format', '-show_streams', vid_path], capture_output=True, text=True, timeout=15)
+            print(f'PASS  PK MP4 recorded: {len(received["video"])/1024:.1f} KB | ffprobe rc={rp.returncode} | transitions={received["video_info"].get("shotTransitions")}')
+            for line in rp.stdout.splitlines():
+                if any(line.startswith(k) for k in ('codec_name=', 'width=', 'height=', 'duration=')):
+                    print(' ', line)
+        else:
+            print(f'PASS  PK MP4 recorded: {len(received["video"])/1024:.1f} KB (ffprobe not installed, skipped)')
+
+        if update_screenshots and shutil.which('ffmpeg'):
+            out_frame = os.path.join(out_shots, 'demo_video_frame_pk.jpg')
+            subprocess.run(['ffmpeg', '-y', '-ss', '2.1', '-i', vid_path, '-frames:v', '1', '-q:v', '2', out_frame], capture_output=True, timeout=15)
+            print(f'Updated {out_frame} ({os.path.getsize(out_frame)/1024:.1f} KB)')
+
+        # Capture UI screenshots (ZH PK view + EN video studio view)
+        def take_shot(extra_js, out_file):
+            nonlocal shot_html_bytes
+            with open(os.path.join(WEB_DIR, 'index.html'), 'r', encoding='utf-8') as f:
+                raw = f.read()
+            shot_html_bytes = raw.replace('</body>', extra_js + '</body>').encode('utf-8')
+            subprocess.run([
+                browser, '--headless=new', '--no-sandbox', '--disable-gpu-sandbox',
+                '--window-size=1440,960', '--virtual-time-budget=4500',
+                f'--screenshot={out_file}',
+                f'http://127.0.0.1:{port}/_shot_tmp.html'
+            ], capture_output=True, timeout=30)
+            print(f'Saved screenshot: {out_file} ({os.path.getsize(out_file)/1024:.1f} KB)')
+
+        if update_screenshots:
+            take_shot(r'''<script>
+              window.addEventListener('load', () => setTimeout(() => {
+                const a = window.__OREPLAY__;
+                a.switchTab('pk');
+                a.selectLeg(14);
+                a.state.pkSyncMode = 'leg';
+                const L = a.state.runners[0].legs[14];
+                a.state.currentTime = L.t1 + L.dt * 0.56;
+                document.getElementById('selPkSync').value = 'leg';
+                document.getElementById('selPkSync').dispatchEvent(new Event('change'));
+              }, 900));
+            </script>''', os.path.join(out_shots, 'ui_zh_pk_replay.png'))
+
+            take_shot(r'''<script>
+              window.addEventListener('load', () => setTimeout(() => {
+                const a = window.__OREPLAY__;
+                a.setLang('en');
+                a.switchTab('export');
+                a.selectLeg(14);
+                a.state.pkSyncMode = 'leg';
+                const L = a.state.runners[0].legs[14];
+                a.state.currentTime = L.t1 + L.dt * 0.45;
+                document.getElementById('selVidScope').value = 'leg';
+                document.getElementById('selVidCam').value = 'leg_approach';
+                document.getElementById('selVidCam').dispatchEvent(new Event('change'));
+                document.getElementById('selPkSync').value = 'leg';
+                document.getElementById('selPkSync').dispatchEvent(new Event('change'));
+              }, 900));
+            </script>''', os.path.join(out_shots, 'ui_en_video_studio.png'))
+    finally:
+        srv.shutdown()
+
+
+def main():
+    parser = argparse.ArgumentParser(description='Run portable O-Replay headless browser E2E tests.')
+    parser.add_argument('--update-screenshots', action='store_true', help='Update docs/screenshots/* artifacts.')
+    args = parser.parse_args()
+    browser = find_browser()
+    with tempfile.TemporaryDirectory(prefix='oreplay_e2e_') as tmp_dir:
+        test_offline_file_uri(browser, tmp_dir)
+        test_web_e2e_and_record_pk_mp4(browser, tmp_dir, args.update_screenshots)
+
+
+if __name__ == '__main__':
+    main()

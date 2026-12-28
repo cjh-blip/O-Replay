@@ -1,0 +1,33 @@
+{
+  "format": "O-SIM.replay",
+  "date": "2026-12-28",
+  "course": "Synthetic Forest S01",
+  "status": "OK",
+  "meters": 920,
+  "time": 300,
+  "mistakes": 1,
+  "pulse": { "mean": 168, "peak": 184 },
+  "reading": { "movingSeconds": 42, "stoppedSeconds": 9 },
+  "terrain": { "fightMeters": 65, "wetMeters": 20, "lowestEnergy": 68 },
+  "trace": [
+    { "t": 0, "x": 200, "y": 200, "hr": 138, "energy": 100 },
+    { "t": 60, "x": 360, "y": 260, "hr": 162, "energy": 92 },
+    { "t": 120, "x": 520, "y": 320, "hr": 170, "energy": 85 },
+    { "t": 180, "x": 680, "y": 460, "hr": 178, "energy": 78 },
+    { "t": 240, "x": 820, "y": 540, "hr": 184, "energy": 72 },
+    { "t": 300, "x": 960, "y": 620, "hr": 175, "energy": 68 }
+  ],
+  "punches": [
+    { "code": "31", "time": 120, "x": 520, "y": 320 },
+    { "code": "32", "time": 240, "x": 820, "y": 540 },
+    { "code": "F", "time": 300, "x": 960, "y": 620 }
+  ],
+  "timeline": [
+    { "t": 0, "x": 200, "y": 200, "hr": 138, "speed": 3.0 },
+    { "t": 60, "x": 360, "y": 260, "hr": 162, "speed": 2.9 },
+    { "t": 120, "x": 520, "y": 320, "hr": 170, "speed": 2.8 },
+    { "t": 180, "x": 680, "y": 460, "hr": 178, "speed": 3.2 },
+    { "t": 240, "x": 820, "y": 540, "hr": 184, "speed": 2.7 },
+    { "t": 300, "x": 960, "y": 620, "hr": 175, "speed": 3.1 }
+  ]
+}

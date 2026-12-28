@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "area": "synthetic_forest",
+  "group": "M",
+  "title": "Synthetic Legacy v1 Course",
+  "scale": 10000,
+  "start": { "x": -650.0, "z": -520.0, "code": "S" },
+  "controls": [
+    { "x": -410.0, "z": -390.0, "code": "31", "kind": "boulder" },
+    { "x": -120.0, "z": -210.0, "code": "32", "kind": "knoll" },
+    { "x": 180.0, "z": 10.0, "code": "33", "kind": "stream" },
+    { "x": 390.0, "z": 240.0, "code": "34", "kind": "pit" }
+  ],
+  "finish": { "x": 580.0, "z": 480.0, "code": "F" }
+}

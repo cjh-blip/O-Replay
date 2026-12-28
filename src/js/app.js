@@ -1,0 +1,378 @@
+// O-Replay thin application orchestrator (wires core, render, export, ui & integration modules).
+
+import { t, applyI18n } from './ui/i18n.js';
+import {
+  showToast, setStatus, triggerDownload, openModal, closeModal, getLastModalPayload,
+} from './ui/dom-utils.js';
+import {
+  RUNNER_PALETTE, state, getPrimaryRunner, getVisibleRunners,
+  getInterpolatedState, getRunnerTimeAtGlobal, getGlobalMaxTime,
+} from './core/state.js';
+import { parseOsimCourseJson, parseOsimReplayJson } from './core/parsers.js';
+import { detectSlowZones } from './core/metrics.js';
+import {
+  configureVideoExportHooks, getCurrentVideoFrameRect, renderVideoPreviewFrame,
+  updateVideoMetaAndPreview, syncZoomFromMainMap, cancelVideoExport, exportTrajectoryVideo,
+} from './export/video-export.js';
+import { exportStaticTrackMapPng, buildOfflineHtmlString } from './export/static-export.js';
+import { installOsimBridge, getLaunchParams } from './integration/osim-bridge.js';
+import {
+  configurePanelsContext, refreshAllViews, refreshProfileCanvas, updateHUD,
+  renderPkPanel, selectLeg, clearSelectedLeg, switchTab,
+} from './ui/panels.js';
+import {
+  fitBox, applyViewPreset, drawMap, setPickMode, bindMapInteractions, bindProfileInteractions,
+} from './ui/viewport.js';
+import {
+  loadBundle, loadQingshilingDemo, realignAllGpxRunners,
+  importMapFile, importTrackFiles, importCourseFile, resetToBlank, runDpSnapOnRunners,
+} from './ui/importers.js';
+
+const mapCanvas = document.getElementById('mapCanvas');
+const mapCtx = mapCanvas.getContext('2d');
+const profileCanvas = document.getElementById('profileCanvas');
+const profileCtx = profileCanvas.getContext('2d');
+const mapImg = new Image();
+
+let lastPreviewSig = '';
+let lastPreviewTs = 0;
+let lastTs = performance.now();
+
+function tick(now) {
+  const dt = Math.min(0.1, (now - lastTs) / 1000);
+  lastTs = now;
+  const maxT = getGlobalMaxTime();
+  if (state.playing && maxT > 0) {
+    state.currentTime += dt * state.speed;
+    if (state.currentTime >= maxT) {
+      state.currentTime = maxT;
+      state.playing = false;
+      document.getElementById('btnPlayPause').innerHTML = `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
+    }
+    updateHUD();
+    refreshProfileCanvas();
+  }
+  if (state.viewMode === 'follow') {
+    const p = getPrimaryRunner();
+    if (p) {
+      const pt = getRunnerTimeAtGlobal(p, state.currentTime, state.selectedLegIdx, state.pkSyncMode);
+      const cur = getInterpolatedState(p.track, pt);
+      state.targetCamX = cur.pos[0];
+      state.targetCamY = cur.pos[1];
+      state.targetZoom = state.followZoom;
+    }
+  }
+  if (state.targetCamX !== null) {
+    const lerp = 0.16;
+    state.camX += (state.targetCamX - state.camX) * lerp;
+    state.camY += (state.targetCamY - state.camY) * lerp;
+    state.zoom += (state.targetZoom - state.zoom) * lerp;
+    if (
+      Math.abs(state.targetCamX - state.camX) < 0.4 &&
+      Math.abs(state.targetCamY - state.camY) < 0.4 &&
+      Math.abs(state.targetZoom - state.zoom) < 0.002
+    ) {
+      state.camX = state.targetCamX;
+      state.camY = state.targetCamY;
+      state.zoom = state.targetZoom;
+      if (state.viewMode !== 'follow') {
+        state.targetCamX = null;
+        state.targetCamY = null;
+        state.targetZoom = null;
+      }
+    }
+  }
+  drawMap(mapCanvas, mapCtx, mapImg);
+
+  if (state.activeTab === 'export' && state.imgLoaded && !state.videoExportActive && now - lastPreviewTs > 130) {
+    const sig = [
+      Math.round(state.currentTime * 10), state.selectedLegIdx, state.colorMode, state.trailMode,
+      state.showOverprint ? 1 : 0, state.showSlowZones ? 1 : 0, state.showSplitLabels ? 1 : 0,
+      state.showRunnerTag ? 1 : 0, state.lineWidth, state.arrowScale, state.pkSyncMode,
+      Math.round(state.camX), Math.round(state.camY), Math.round(state.zoom * 100),
+      document.getElementById('selVidScope')?.value, document.getElementById('selVidCam')?.value,
+      document.getElementById('selVidAspect')?.value, document.getElementById('rngVidZoom')?.value,
+      document.getElementById('chkVidHud')?.checked ? 1 : 0, state.lang,
+    ].join('|');
+    if (sig !== lastPreviewSig) {
+      lastPreviewSig = sig;
+      lastPreviewTs = now;
+      renderVideoPreviewFrame(mapImg, mapCanvas);
+    }
+  }
+  requestAnimationFrame(tick);
+}
+
+function bindEvents() {
+  configurePanelsContext({
+    mapImg,
+    mapCanvas,
+    profileCanvas,
+    profileCtx,
+    fitBox: (x0, y0, x1, y1, instant) => fitBox(mapCanvas, x0, y0, x1, y1, instant),
+    realignAllGpxRunners,
+  });
+  configureVideoExportHooks({
+    onOpenModal: opts => openModal(opts),
+    onNotify: msg => showToast(msg),
+  });
+
+  bindMapInteractions(mapCanvas, {
+    onAnchorAdded: id => {
+      realignAllGpxRunners();
+      showToast(`Anchor ${id} added`);
+    },
+  });
+  bindProfileInteractions(profileCanvas, () => {
+    updateHUD();
+    refreshProfileCanvas();
+  });
+
+  document.getElementById('btnLangToggle').addEventListener('click', () => {
+    state.lang = state.lang === 'zh' ? 'en' : 'zh';
+    applyI18n(state.lang);
+    refreshAllViews();
+  });
+  document.querySelectorAll('.dock-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  // View controls
+  document.getElementById('btnViewFull').addEventListener('click', () => applyViewPreset(mapCanvas, 'full', false));
+  document.getElementById('btnViewFollow').addEventListener('click', () => {
+    state.followZoom = Math.max(0.7, state.zoom);
+    applyViewPreset(mapCanvas, 'follow', false);
+  });
+  document.getElementById('btnZoomIn').addEventListener('click', () => { state.zoom = Math.min(8, state.zoom * 1.28); });
+  document.getElementById('btnZoomOut').addEventListener('click', () => { state.zoom = Math.max(0.12, state.zoom / 1.28); });
+  document.getElementById('btnResetView').addEventListener('click', () => applyViewPreset(mapCanvas, 'full', false));
+  document.getElementById('btnMapFs').addEventListener('click', () => {
+    const el = document.getElementById('mapWrap');
+    if (!document.fullscreenElement) el.requestFullscreen?.();
+    else document.exitFullscreen?.();
+  });
+
+  // Layer toggles
+  document.getElementById('selColorMode').addEventListener('change', e => { state.colorMode = e.target.value; });
+  document.getElementById('selTrailMode').addEventListener('change', e => { state.trailMode = e.target.value; });
+  document.getElementById('chkOverprint').addEventListener('change', e => { state.showOverprint = e.target.checked; });
+  document.getElementById('chkSlowZones').addEventListener('change', e => { state.showSlowZones = e.target.checked; });
+  document.getElementById('chkSplitLabels').addEventListener('change', e => { state.showSplitLabels = e.target.checked; });
+  document.getElementById('chkStraightRef').addEventListener('change', e => { state.showStraightRef = e.target.checked; });
+  document.getElementById('chkRunnerTag').addEventListener('change', e => { state.showRunnerTag = e.target.checked; });
+
+  document.getElementById('btnClearLeg').addEventListener('click', () => clearSelectedLeg());
+  document.getElementById('selLegSort').addEventListener('change', e => { state.sortBy = e.target.value; refreshAllViews(); });
+
+  // Playback
+  document.getElementById('btnPlayPause').addEventListener('click', () => {
+    const maxT = getGlobalMaxTime();
+    if (!maxT) return;
+    if (state.currentTime >= maxT) state.currentTime = 0;
+    state.playing = !state.playing;
+    document.getElementById('btnPlayPause').innerHTML = state.playing
+      ? `⏸ <span data-i18n="btn.pause">${t(state.lang, 'btn.pause')}</span>`
+      : `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
+  });
+  document.querySelectorAll('.spd-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      state.speed = Number(b.dataset.spd);
+      document.querySelectorAll('.spd-btn').forEach(x => x.classList.toggle('active', x === b));
+    });
+  });
+  document.getElementById('rngScrub').addEventListener('input', e => {
+    const maxT = getGlobalMaxTime();
+    state.currentTime = (Number(e.target.value) / 1000) * maxT;
+    updateHUD();
+    refreshProfileCanvas();
+  });
+
+  // PK sync mode
+  const setSync = mode => {
+    state.pkSyncMode = mode;
+    renderPkPanel();
+    updateHUD();
+    updateVideoMetaAndPreview(mapImg, mapCanvas);
+  };
+  document.getElementById('selPkSync').addEventListener('change', e => setSync(e.target.value));
+  document.getElementById('btnSyncRace').addEventListener('click', () => setSync('race'));
+  document.getElementById('btnSyncLeg').addEventListener('click', () => setSync('leg'));
+  document.getElementById('btnAddPkRunner').addEventListener('click', () => {
+    switchTab('import');
+    document.getElementById('fileTrackInput').click();
+  });
+
+  // Import & Align
+  document.getElementById('inpRaceTitle').addEventListener('input', e => {
+    state.course.title = e.target.value;
+    document.getElementById('hdrTitle').textContent = e.target.value || 'O-Replay';
+  });
+  document.getElementById('fileMapInput').addEventListener('change', e => {
+    importMapFile(mapImg, mapCanvas, e.target.files[0]);
+    e.target.value = '';
+  });
+  document.getElementById('fileTrackInput').addEventListener('change', async e => {
+    await importTrackFiles(mapImg, mapCanvas, Array.from(e.target.files || []));
+    e.target.value = '';
+  });
+  document.getElementById('fileCourseInput').addEventListener('change', async e => {
+    await importCourseFile(e.target.files[0]);
+    e.target.value = '';
+  });
+  document.getElementById('btnLoadDemo').addEventListener('click', () => loadQingshilingDemo(mapImg, mapCanvas));
+  document.getElementById('btnStartBlank').addEventListener('click', () => resetToBlank());
+
+  document.getElementById('btnPickAnchor').addEventListener('click', () => setPickMode('anchor'));
+  document.getElementById('btnPickCoursePt').addEventListener('click', () => setPickMode('course'));
+  document.getElementById('btnClearCoursePts').addEventListener('click', () => {
+    state.draftControls = [];
+    document.getElementById('dpStatus').textContent = '';
+  });
+  document.getElementById('btnRunDpSnap').addEventListener('click', () => runDpSnapOnRunners());
+
+  // Display tuning
+  document.getElementById('rngLineW').addEventListener('input', e => {
+    state.lineWidth = Number(e.target.value);
+    document.getElementById('valLineW').textContent = `${state.lineWidth.toFixed(1)} px`;
+  });
+  document.getElementById('rngArrowSz').addEventListener('input', e => {
+    state.arrowScale = Number(e.target.value);
+    document.getElementById('valArrowSz').textContent = `${state.arrowScale.toFixed(2)}×`;
+  });
+  document.getElementById('inpRunnerTag').addEventListener('input', e => {
+    const p = getPrimaryRunner();
+    if (p) { p.tag = e.target.value; renderPkPanel(); updateHUD(); }
+  });
+
+  // Video export controls
+  ['selVidScope', 'selVidCam', 'selVidAspect', 'selVidQuality', 'selVidSpeed', 'chkVidHud', 'chkVidOutro', 'chkVidFrameBox'].forEach(id => {
+    document.getElementById(id)?.addEventListener('change', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
+  });
+  document.getElementById('inpVidSpeedCustom')?.addEventListener('input', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
+  document.getElementById('rngVidZoom')?.addEventListener('input', () => updateVideoMetaAndPreview(mapImg, mapCanvas));
+  document.getElementById('btnSyncVidZoom')?.addEventListener('click', () => {
+    syncZoomFromMainMap(mapCanvas);
+    updateVideoMetaAndPreview(mapImg, mapCanvas);
+  });
+  document.getElementById('btnExportVideo').addEventListener('click', () => exportTrajectoryVideo(mapImg, mapCanvas));
+  document.getElementById('btnCancelVideo').addEventListener('click', () => cancelVideoExport());
+
+  // Static PNG export
+  document.getElementById('btnExportStaticPng').addEventListener('click', () => {
+    try {
+      const clean = document.getElementById('chkStaticClean').checked;
+      const out = exportStaticTrackMapPng(mapImg, clean);
+      window.__lastStaticMap = { width: out.width, height: out.height, filename: out.filename, dataUrlLen: out.dataUrl.length };
+      openModal({
+        kind: 'png',
+        title: `${state.lang === 'en' ? 'Track Map Ready' : '静态轨迹图已生成'} (${out.width}×${out.height})`,
+        hint: out.filename,
+        dataUrl: out.dataUrl,
+        filename: out.filename,
+      });
+      setStatus('staticStatus', `${out.filename} (${out.width}×${out.height})`);
+    } catch (err) {
+      setStatus('staticStatus', String(err.message || err));
+    }
+  });
+
+  // Offline single-file HTML export
+  document.getElementById('btnExportOfflineHtml').addEventListener('click', async () => {
+    try {
+      let mapDataUrl = state.mapSrc;
+      if (state.imgLoaded && !mapDataUrl.startsWith('data:')) {
+        const c = document.createElement('canvas');
+        c.width = state.course.imgW;
+        c.height = state.course.imgH;
+        c.getContext('2d').drawImage(mapImg, 0, 0);
+        mapDataUrl = c.toDataURL('image/jpeg', 0.85);
+      }
+      const { html, filename } = await buildOfflineHtmlString(mapDataUrl);
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, filename, 1500);
+      setStatus('htmlExportStatus', `${filename} (${(blob.size / 1024 / 1024).toFixed(2)} MB)`);
+    } catch (err) {
+      setStatus('htmlExportStatus', String(err.message || err));
+    }
+  });
+
+  // Modal controls
+  document.getElementById('btnCloseModal').addEventListener('click', closeModal);
+  document.getElementById('btnModalClose2').addEventListener('click', closeModal);
+  document.getElementById('btnModalDownload').addEventListener('click', () => {
+    const p = getLastModalPayload();
+    if (!p) return;
+    if (p.kind === 'png') triggerDownload(p.dataUrl, p.filename);
+    else if (p.url) triggerDownload(p.url, p.filename);
+  });
+  document.getElementById('btnModalShare').addEventListener('click', async () => {
+    const p = getLastModalPayload();
+    if (p?.file && navigator.share) {
+      try { await navigator.share({ files: [p.file], title: p.filename }); } catch (_) {}
+    }
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Escape') {
+      if (state.pickMode) setPickMode(null);
+      else closeModal();
+    } else if (e.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+      e.preventDefault();
+      document.getElementById('btnPlayPause').click();
+    }
+  });
+
+  // O-SIM postMessage bridge (origin-validated)
+  installOsimBridge(async msg => {
+    if (msg.courseJson) {
+      const c = parseOsimCourseJson(msg.courseJson, state.course.imgW, state.course.imgH);
+      Object.assign(state.course, c);
+    }
+    if (Array.isArray(msg.replayJsons) && msg.replayJsons.length) {
+      state.runners = msg.replayJsons.slice(0, 5).map((obj, idx) => {
+        const rr = parseOsimReplayJson(obj, state.course.imgW, state.course.imgH, state.course.mapWidthM, state.course.mapHeightM, `Runner ${idx + 1}`);
+        rr.color = RUNNER_PALETTE[idx % RUNNER_PALETTE.length];
+        rr.visible = true;
+        rr.slowZones = detectSlowZones(rr.track, rr.scalePxPerM || state.course.scalePxPerM);
+        return rr;
+      });
+      state.primaryRunnerIdx = 0;
+    }
+    if (msg.mapDataUrl || msg.mapUrl) {
+      loadBundle(mapImg, mapCanvas, { course: state.course, runners: state.runners }, msg.mapDataUrl || msg.mapUrl);
+    } else {
+      refreshAllViews();
+    }
+  });
+}
+
+// Public debug / QA API
+window.__OREPLAY__ = {
+  state,
+  switchTab,
+  selectLeg,
+  clearSelectedLeg,
+  getCurrentVideoFrameRect: () => getCurrentVideoFrameRect(mapCanvas),
+  exportTrajectoryVideo: opts => exportTrajectoryVideo(mapImg, mapCanvas, opts),
+  exportStaticTrackMapPng: clean => exportStaticTrackMapPng(mapImg, clean),
+  buildOfflineHtmlString: mapUrl => buildOfflineHtmlString(mapUrl),
+  renderPkPanel,
+  setLang: lang => {
+    state.lang = lang;
+    applyI18n(lang);
+    refreshAllViews();
+  },
+  loadQingshilingDemo: () => loadQingshilingDemo(mapImg, mapCanvas),
+};
+
+// Boot
+const lp = getLaunchParams();
+if (lp.lang) state.lang = lp.lang;
+applyI18n(state.lang);
+bindEvents();
+if (lp.blank) switchTab('import');
+else loadQingshilingDemo(mapImg, mapCanvas);
+if (lp.tab) switchTab(lp.tab);
+requestAnimationFrame(tick);
