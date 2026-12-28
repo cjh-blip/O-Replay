@@ -127,7 +127,7 @@ export function updateHUD() {
     const rowsHtml = shown.map((item, idx) => {
       const rank = item.rankOverride || (idx + 1);
       return `
-      <div class="pk-hud-row">
+      <div class="pk-hud-row" data-runner-id="${escapeHtml(item.r.id)}">
         <span class="pk-dot" style="background:${sanitizeColor(item.r.color)}"></span>
         <span class="pk-hud-name">${rank}. ${escapeHtml(item.r.tag)}</span>
         <span class="pk-gap ${item.finished ? 'pk-fin' : ''}">${escapeHtml(item.badge)}</span>
@@ -136,6 +136,13 @@ export function updateHUD() {
     pkEl.innerHTML = `${headHtml}<div class="pk-hud-list">${rowsHtml}</div>`;
     const newList = pkEl.querySelector('.pk-hud-list');
     if (newList && prevScroll > 0) newList.scrollTop = prevScroll;
+    pkEl.querySelectorAll('.pk-hud-row[data-runner-id]').forEach(rowEl => {
+      rowEl.addEventListener('mouseenter', () => { state.hoveredRunnerId = rowEl.dataset.runnerId; });
+      rowEl.addEventListener('mouseleave', () => {
+        if (state.hoveredRunnerId === rowEl.dataset.runnerId) state.hoveredRunnerId = null;
+      });
+    });
+    pkEl.onmouseleave = () => { state.hoveredRunnerId = null; };
     pkEl.querySelector('#btnTogglePkBoard')?.addEventListener('click', e => {
       e.stopPropagation();
       state.pkBoardCollapsed = !state.pkBoardCollapsed;
@@ -201,7 +208,7 @@ export function renderPkPanel() {
       ? `${fmtTime(selLeg.dt)} · ${Math.round(selLeg.act_d)}m`
       : `${fmtTime(r.meta?.total_time)} · ${((r.meta?.total_dist || 0) / 1000).toFixed(2)}k`;
     return `
-    <div class="pk-card">
+    <div class="pk-card" data-runner-id="${escapeHtml(r.id)}">
       <input type="checkbox" data-pk-vis="${idx}" ${r.visible ? 'checked' : ''} title="Show/Hide" />
       <input type="color" class="pk-color-inp" data-pk-color="${idx}" value="${sanitizeColor(r.color)}" title="Color" />
       <input class="pk-tag-inp" data-pk-tag="${idx}" value="${escapeHtml(r.tag)}" maxlength="12" />
@@ -210,6 +217,13 @@ export function renderPkPanel() {
       ${state.runners.length > 1 ? `<button class="pk-mini-btn" data-pk-del="${idx}" title="Remove">✕</button>` : ''}
     </div>`;
   }).join('');
+  rosterEl.querySelectorAll('.pk-card[data-runner-id]').forEach(cardEl => {
+    cardEl.addEventListener('mouseenter', () => { state.hoveredRunnerId = cardEl.dataset.runnerId; });
+    cardEl.addEventListener('mouseleave', () => {
+      if (state.hoveredRunnerId === cardEl.dataset.runnerId) state.hoveredRunnerId = null;
+    });
+  });
+  rosterEl.onmouseleave = () => { state.hoveredRunnerId = null; };
 
   rosterEl.querySelectorAll('[data-pk-vis]').forEach(el => {
     el.addEventListener('change', e => {

@@ -218,3 +218,76 @@ export function computeLivePkStandings(visRunners, globalT, selectedLegIdx, pkSy
     return { r, finished: false, finishSec: Infinity, remM: Infinity, distM, legIdx: -1, badge: `${Math.round(distM)}m` };
   }).sort((a, b) => b.distM - a.distM);
 }
+
+/**
+ * Runner lifecycle model for crowd anti-clutter rendering.
+ * Activates start/finish folding & post-finish fade/shrink when visCount >= 4.
+ */
+export function computeRunnerLifecycle(r, globalT, selectedLegIdx, pkSyncMode, primary, course, visCount) {
+  const rt = getRunnerTimeAtGlobal(r, globalT, selectedLegIdx, pkSyncMode);
+  const pos = getInterpolatedState(r.track, rt).pos;
+  const scalePxPerM = Math.max(1e-4, course?.scalePxPerM || 1.0);
+  const inLegSync = pkSyncMode === 'leg' && selectedLegIdx !== null && !!primary?.legs?.[selectedLegIdx] && !!r.legs?.[selectedLegIdx];
+
+  let timeSinceStart = 0;
+  let timeSinceFinish = -1;
+  let startPt = null;
+  let finishPt = null;
+
+  if (inLegSync) {
+    const pLeg = primary.legs[selectedLegIdx];
+    const rLeg = r.legs[selectedLegIdx];
+    const elapsed = Math.max(0, globalT - pLeg.t1);
+    timeSinceStart = elapsed;
+    timeSinceFinish = elapsed - rLeg.dt;
+    startPt = course?.controls?.[selectedLegIdx] || {
+      x: r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i1))][0],
+      y: r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i1))][1],
+    };
+    finishPt = course?.controls?.[selectedLegIdx + 1] || {
+      x: r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i2))][0],
+      y: r.track[Math.min(r.track.length - 1, Math.max(0, rLeg.i2))][1],
+    };
+  } else {
+    const totalT = r.meta?.total_time || r.track[r.track.length - 1]?.[2] || 0;
+    timeSinceStart = rt;
+    timeSinceFinish = rt - totalT;
+    startPt = course?.controls?.[0] || { x: r.track[0][0], y: r.track[0][1] };
+    finishPt = (course?.controls?.length ? course.controls[course.controls.length - 1] : null) || {
+      x: r.track[r.track.length - 1][0],
+      y: r.track[r.track.length - 1][1],
+    };
+  }
+
+  const finished = timeSinceFinish >= -0.05;
+  const distFromStartM = Math.hypot(pos[0] - startPt.x, pos[1] - startPt.y) / scalePxPerM;
+  const distToFinishM = Math.hypot(pos[0] - finishPt.x, pos[1] - finishPt.y) / scalePxPerM;
+
+  if (visCount < 4) {
+    return {
+      rt, pos, finished, timeSinceStart, timeSinceFinish,
+      distFromStartM, distToFinishM,
+      atStart: false, finishTagAlpha: 1, arrowAlpha: 1, arrowScaleMul: 1,
+      startPt, finishPt,
+    };
+  }
+
+  const atStart = !finished && timeSinceStart < 25 && distFromStartM < 30;
+  let finishTagAlpha = 1;
+  if (finished && timeSinceFinish > 15) {
+    finishTagAlpha = timeSinceFinish >= 35 ? 0 : (1 - (timeSinceFinish - 15) / 20);
+  }
+  let arrowAlpha = 1;
+  let arrowScaleMul = 1;
+  if (finished && timeSinceFinish > 10) {
+    const u = Math.min(1, (timeSinceFinish - 10) / 20);
+    arrowAlpha = 1 - u * (1 - 0.28);
+    arrowScaleMul = 1 - u * (1 - 0.58);
+  }
+  return {
+    rt, pos, finished, timeSinceStart, timeSinceFinish,
+    distFromStartM, distToFinishM,
+    atStart, finishTagAlpha, arrowAlpha, arrowScaleMul,
+    startPt, finishPt,
+  };
+}

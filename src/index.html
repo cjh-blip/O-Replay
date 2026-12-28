@@ -69,7 +69,12 @@
             <label class="chk-pill"><input id="chkSlowZones" type="checkbox" checked /><span data-i18n="chk.slow">失误圈</span></label>
             <label class="chk-pill"><input id="chkSplitLabels" type="checkbox" checked /><span data-i18n="chk.splits">打卡时间</span></label>
             <label class="chk-pill"><input id="chkStraightRef" type="checkbox" checked /><span data-i18n="chk.straight">直线参考</span></label>
-            <label class="chk-pill"><input id="chkRunnerTag" type="checkbox" checked /><span data-i18n="chk.tag">代号</span></label>
+            <select id="selTagMode" class="ctrl-select" title="Runner labels">
+              <option value="smart" selected data-i18n="tag.smart">代号：智能去堵</option>
+              <option value="focus" data-i18n="tag.focus">代号：仅前三+主</option>
+              <option value="all" data-i18n="tag.all">代号：全部显示</option>
+              <option value="off" data-i18n="tag.off">代号：隐藏</option>
+            </select>
           </div>
         </div>
 

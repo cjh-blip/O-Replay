@@ -10,6 +10,7 @@ import {
   getInterpolatedState, getHeadingAtTime, getRunnerTimeAtGlobal,
   fmtTime,
 } from '../core/state.js';
+import { computeLivePkStandings, computeRunnerLifecycle } from '../core/metrics.js';
 import { t } from '../ui/i18n.js';
 
 export function paceToColor(mps) {
@@ -129,9 +130,10 @@ export function drawCourseOverprint(ctx, course, scalePxPerM, overprintScale = 1
   ctx.restore();
 }
 
-function drawRunnerArrow(ctx, x, y, heading, color, us, arrowScale) {
+function drawRunnerArrow(ctx, x, y, heading, color, us, arrowScale, alpha = 1.0) {
   const s = us * arrowScale;
   ctx.save();
+  ctx.globalAlpha = Math.max(0.08, Math.min(1, alpha));
   ctx.translate(x, y);
   ctx.rotate(heading);
   ctx.beginPath();
@@ -140,8 +142,8 @@ function drawRunnerArrow(ctx, x, y, heading, color, us, arrowScale) {
   ctx.lineTo(-7.5 * s, 0);
   ctx.lineTo(-14 * s, 12.5 * s);
   ctx.closePath();
-  ctx.shadowColor = 'rgba(0,0,0,0.34)';
-  ctx.shadowBlur = 7 * s;
+  ctx.shadowColor = alpha > 0.5 ? 'rgba(0,0,0,0.34)' : 'rgba(0,0,0,0.12)';
+  ctx.shadowBlur = (alpha > 0.5 ? 7 : 3) * s;
   ctx.fillStyle = color;
   ctx.fill();
   ctx.shadowBlur = 0;
@@ -158,31 +160,140 @@ function rectOverlapArea(a, b, pad) {
   return (ix > 0 && iy > 0) ? ix * iy : 0;
 }
 
-function drawDeoverlappedRunnerTags(ctx, entries, primary, s) {
-  if (!entries.length) return;
-  const fs = Math.round(14 * s);
-  const ph = 20 * s;
+/**
+ * Pure anti-clutter layout solver (canvas-free so unit tests can assert directly).
+ * Supports 'smart' (start/finish cluster folding + tight-pack +N culling, zero spiderweb),
+ * 'focus' (primary + top 3 + hovered), 'all' (multi-ring with leader lines), and 'off'.
+ */
+export function computeSmartTagLayout(entries, opts = {}) {
+  const tagMode = opts.tagMode || 'smart';
+  if (tagMode === 'off' || !entries || !entries.length) {
+    return { tags: [], clusterBadges: [] };
+  }
+  const visCount = opts.visCount ?? entries.length;
+  const s = opts.s || 1.0;
+  const lang = opts.lang || 'zh';
+  const compact = visCount >= 6;
+  const fs = Math.round((compact ? 12.5 : 14) * s);
+  const ph = (compact ? 17.5 : 20) * s;
   const pad = 3 * s;
+  const measureFn = opts.measureText || (txt => String(txt || '').length * fs * 0.62);
 
-  // Primary runner claims the best spot first
-  const ordered = [...entries].sort((a, b) => (a.r === primary ? -1 : b.r === primary ? 1 : 0));
-  const placed = [];
+  const clusterBadges = [];
+  const placedRects = [];
+  const reserveBadge = (kind, count, text, anchor) => {
+    if (!anchor) return;
+    const bw = measureFn(text) + 14 * s;
+    const bh = (compact ? 20 : 22) * s;
+    const bx = anchor.x + 12 * s;
+    const by = anchor.y - bh - 10 * s;
+    const rect = { x: bx, y: by, w: bw, h: bh, cx: bx + bw / 2, cy: by + bh / 2 };
+    clusterBadges.push({ kind, count, text, ...rect });
+    placedRects.push(rect);
+  };
 
-  // Candidate offset rings around arrow center (angle in rad, radius multiplier)
-  const rings = [
+  let pool = [...entries];
+  if ((tagMode === 'smart' || tagMode === 'focus') && visCount >= 4) {
+    // 1. Start cluster folding
+    const startItems = pool.filter(e => e.atStart && !e.isHovered);
+    if (startItems.length >= 3) {
+      const startSet = new Set(startItems);
+      pool = pool.filter(e => !startSet.has(e));
+      reserveBadge(
+        'start',
+        startItems.length,
+        t(lang, 'tag.startCluster', { n: startItems.length }),
+        opts.startAnchor || { x: startItems[0].x, y: startItems[0].y }
+      );
+    }
+    // 2. Finish cluster folding (fade out old finished individual tags, keep one crisp badge)
+    const finishedTotal = entries.filter(e => e.finished).length;
+    let finishedHidden = 0;
+    const nextPool = [];
+    for (const e of pool) {
+      if (e.finished && (e.finishTagAlpha ?? 1) <= 0.05 && !e.isHovered) {
+        finishedHidden++;
+      } else {
+        nextPool.push(e);
+      }
+    }
+    pool = nextPool;
+    if (finishedTotal >= 2 || finishedHidden >= 1) {
+      const fa = opts.finishAnchor || entries.find(e => e.finished);
+      reserveBadge(
+        'finish',
+        finishedTotal,
+        t(lang, 'tag.finishCluster', { n: finishedTotal }),
+        fa ? { x: fa.x, y: fa.y } : null
+      );
+    }
+  }
+
+  // 3. Focus mode filter (primary + Top 3 + hovered)
+  if (tagMode === 'focus') {
+    pool = pool.filter(e => e.isHovered || e.isPrimary || (Number.isFinite(e.rank) && e.rank <= 3));
+  }
+
+  // 4. Compute isolation distance for remaining active candidates
+  for (const e of pool) {
+    let minD = Infinity;
+    for (const other of pool) {
+      if (other === e) continue;
+      const d = Math.hypot(e.x - other.x, e.y - other.y);
+      if (d < minD) minD = d;
+    }
+    e._minNeighborDist = Number.isFinite(minD) ? minD : 1e6;
+  }
+
+  // Priority order: hovered -> primary -> Top 3 active -> most isolated -> rank asc
+  const rankTier = e => {
+    if (e.isHovered) return 0;
+    if (e.isPrimary) return 1;
+    if (!e.finished && Number.isFinite(e.rank) && e.rank <= 3) return 2;
+    return 3;
+  };
+  pool.sort((a, b) => {
+    const ta = rankTier(a), tb = rankTier(b);
+    if (ta !== tb) return ta - tb;
+    if (ta === 2) return (a.rank || 999) - (b.rank || 999);
+    if (Math.abs(a._minNeighborDist - b._minNeighborDist) > 12 * s) {
+      return b._minNeighborDist - a._minNeighborDist;
+    }
+    return (a.rank || 999) - (b.rank || 999);
+  });
+
+  const tags = [];
+  const tightRings = [
+    { r: 14 * s, angles: [-Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4, 0, Math.PI, -Math.PI / 2, Math.PI / 2] },
+    { r: 25 * s, angles: [-Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4, 0, Math.PI, -Math.PI / 2, Math.PI / 2] },
+  ];
+  const allRings = [
     { r: 18 * s, angles: [-Math.PI / 4, Math.PI / 4, -3 * Math.PI / 4, 3 * Math.PI / 4, 0, Math.PI, -Math.PI / 2, Math.PI / 2] },
     { r: 44 * s, angles: Array.from({ length: 12 }, (_, k) => (k * Math.PI * 2) / 12 - Math.PI / 4) },
     { r: 76 * s, angles: Array.from({ length: 16 }, (_, k) => (k * Math.PI * 2) / 16 - Math.PI / 4) },
     { r: 110 * s, angles: Array.from({ length: 16 }, (_, k) => (k * Math.PI * 2) / 16) },
   ];
+  const rings = tagMode === 'all' ? allRings : tightRings;
 
-  ctx.save();
-  ctx.font = `800 ${fs}px system-ui, "Microsoft YaHei", sans-serif`;
-  for (const item of ordered) {
-    const tag = item.r.tag;
-    if (!tag) continue;
-    const tw = ctx.measureText(tag).width;
-    const pw = tw + 11 * s;
+  for (const item of pool) {
+    const label = item.tag || item.r?.tag || '';
+    if (!label) continue;
+    // In smart/focus mode, if another runner is tightly packed at the exact same point
+    // (within 18*s) and already has a pill placed, fold immediately into +N instead of fanning 4 pills around one dot!
+    if ((tagMode === 'smart' || tagMode === 'focus') && !item.isHovered) {
+      let tightHost = null;
+      let tightBest = 18 * s;
+      for (const tg of tags) {
+        const d = Math.hypot(item.x - tg.ax, item.y - tg.ay);
+        if (d < tightBest) { tightBest = d; tightHost = tg; }
+      }
+      if (tightHost) {
+        tightHost.packExtra = (tightHost.packExtra || 0) + 1;
+        continue;
+      }
+    }
+    const tw = measureFn(label);
+    const pw = tw + (compact ? 9 : 11) * s;
     let bestRect = null;
     let bestScore = Infinity;
 
@@ -193,7 +304,7 @@ function drawDeoverlappedRunnerTags(ctx, entries, primary, s) {
         const cy = item.y + Math.sin(ang) * (ring.r + ph * 0.35);
         const cand = { x: cx - pw / 2, y: cy - ph / 2, w: pw, h: ph, cx, cy };
         let overlap = 0;
-        for (const p of placed) {
+        for (const p of placedRects) {
           overlap += rectOverlapArea(cand, p, pad);
           if (overlap >= bestScore) break;
         }
@@ -202,46 +313,129 @@ function drawDeoverlappedRunnerTags(ctx, entries, primary, s) {
           bestScore = 0;
           break outer;
         }
-        const score = overlap + ring.r * 0.1;
-        if (score < bestScore) {
-          bestScore = score;
-          bestRect = cand;
+        if (tagMode === 'all') {
+          const score = overlap + ring.r * 0.1;
+          if (score < bestScore) {
+            bestScore = score;
+            bestRect = cand;
+          }
         }
       }
     }
-    if (!bestRect) continue;
-    placed.push({ ...bestRect, r: item.r, ax: item.x, ay: item.y, tag });
-  }
 
-  // Draw leader lines first so pills stay clean above them
-  for (const p of placed) {
-    if (Math.hypot(p.cx - p.ax, p.cy - p.ay) > 34 * s) {
-      ctx.save();
-      ctx.globalAlpha = 0.72;
-      ctx.strokeStyle = p.r.color;
-      ctx.lineWidth = 1.4 * s;
-      ctx.beginPath();
-      ctx.moveTo(p.ax, p.ay);
-      ctx.lineTo(p.cx, p.cy);
-      ctx.stroke();
-      ctx.restore();
+    if (!bestRect && tagMode !== 'all') {
+      if (item.isHovered) {
+        const cx = item.x + Math.cos(-Math.PI / 4) * (14 * s + pw * 0.35);
+        const cy = item.y + Math.sin(-Math.PI / 4) * (14 * s + ph * 0.35);
+        bestRect = { x: cx - pw / 2, y: cy - ph / 2, w: pw, h: ph, cx, cy };
+      } else {
+        // Cull cleanly and merge into nearest already-placed pill as +N
+        let nearest = null;
+        let bestD = 60 * s;
+        for (const tg of tags) {
+          const d = Math.hypot(item.x - tg.ax, item.y - tg.ay);
+          if (d < bestD) { bestD = d; nearest = tg; }
+        }
+        if (nearest) nearest.packExtra = (nearest.packExtra || 0) + 1;
+        continue;
+      }
     }
+    if (!bestRect) continue;
+
+    const leader = tagMode === 'all' && Math.hypot(bestRect.cx - item.x, bestRect.cy - item.y) > 34 * s;
+    const tagObj = {
+      ...bestRect,
+      r: item.r,
+      color: item.color || item.r?.color || '#dc2626',
+      ax: item.x,
+      ay: item.y,
+      tag: label,
+      alpha: item.isHovered ? 1 : (item.finished ? (item.finishTagAlpha ?? 1) : 1),
+      leader,
+      packExtra: 0,
+      isHovered: !!item.isHovered,
+      isPrimary: !!item.isPrimary,
+    };
+    tags.push(tagObj);
+    placedRects.push(bestRect);
   }
 
-  // Draw pills in reverse priority so primary label renders cleanly on top
+  return { tags, clusterBadges };
+}
+
+function drawSmartRunnerTags(ctx, entries, opts) {
+  if (!entries.length) return;
+  const s = opts.s || 1.0;
+  const compact = (opts.visCount ?? entries.length) >= 6;
+  const fs = Math.round((compact ? 12.5 : 14) * s);
+  const ph = (compact ? 17.5 : 20) * s;
+
+  ctx.save();
+  ctx.font = `800 ${fs}px system-ui, "Microsoft YaHei", sans-serif`;
+  const layout = computeSmartTagLayout(entries, {
+    ...opts,
+    measureText: txt => ctx.measureText(txt).width,
+  });
+
+  // Leader lines (only in 'all' mode when displaced far)
+  for (const p of layout.tags) {
+    if (!p.leader) continue;
+    ctx.save();
+    ctx.globalAlpha = 0.72 * p.alpha;
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 1.4 * s;
+    ctx.beginPath();
+    ctx.moveTo(p.ax, p.ay);
+    ctx.lineTo(p.cx, p.cy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw runner pills in reverse priority so primary / hovered stays cleanly on top
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  for (let i = placed.length - 1; i >= 0; i--) {
-    const p = placed[i];
-    ctx.fillStyle = 'rgba(255,255,255,0.95)';
-    ctx.strokeStyle = p.r.color;
-    ctx.lineWidth = 2 * s;
+  for (let i = layout.tags.length - 1; i >= 0; i--) {
+    const p = layout.tags[i];
+    const extraTxt = p.packExtra > 0 ? ` +${p.packExtra}` : '';
+    const extraW = extraTxt ? ctx.measureText(extraTxt).width : 0;
+    const drawW = p.w + extraW;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, p.alpha));
+    ctx.fillStyle = p.isHovered ? '#ffffff' : 'rgba(255,255,255,0.92)';
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = (p.isHovered ? 2.6 : (compact ? 1.6 : 2)) * s;
     ctx.beginPath();
-    ctx.roundRect(p.x, p.y, p.w, p.h, 5 * s);
+    ctx.roundRect(p.x, p.y, drawW, ph, 5 * s);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = p.r.color;
-    ctx.fillText(p.tag, p.x + 5.5 * s, p.y + p.h / 2 + 0.5 * s);
+    const tx = p.x + (compact ? 4.5 : 5.5) * s;
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.tag, tx, p.y + ph / 2 + 0.5 * s);
+    if (extraTxt) {
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(extraTxt, tx + ctx.measureText(p.tag).width, p.y + ph / 2 + 0.5 * s);
+    }
+    ctx.restore();
+  }
+
+  // Draw start/finish cluster summary badges
+  if (layout.clusterBadges.length) {
+    ctx.font = `700 ${Math.round((compact ? 12 : 13) * s)}px system-ui, "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const b of layout.clusterBadges) {
+      ctx.save();
+      ctx.fillStyle = b.kind === 'finish' ? 'rgba(5, 150, 105, 0.92)' : 'rgba(15, 23, 42, 0.88)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 1.6 * s;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, b.h / 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(b.text, b.cx, b.cy + 0.5 * s);
+      ctx.restore();
+    }
   }
   ctx.restore();
 }
@@ -276,12 +470,20 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     }
   }
 
-  // 3. Draw tracks (draw non-primary first so primary arrow stays cleanly on top)
-  const drawOrder = [...visRunners].sort((a, b) => (a === primary ? 1 : b === primary ? -1 : 0));
-  const lineW = (state.lineWidth || 5) * us;
+  // 3. Draw tracks (hovered runner last, else primary last so focus stays cleanly on top)
+  const hoveredId = !isCleanStatic ? (state.hoveredRunnerId || null) : null;
+  const hasHover = !!(hoveredId && visRunners.some(r => r.id === hoveredId));
+  const drawOrder = [...visRunners].sort((a, b) => {
+    const pa = hasHover && a.id === hoveredId ? 2 : (a === primary ? 1 : 0);
+    const pb = hasHover && b.id === hoveredId ? 2 : (b === primary ? 1 : 0);
+    return pa - pb;
+  });
+  const baseLineW = (state.lineWidth || 5) * us;
   const selectedLeg = (state.selectedLegIdx !== null && primary?.legs?.[state.selectedLegIdx]) ? primary.legs[state.selectedLegIdx] : null;
 
   for (const r of drawOrder) {
+    const isHov = hasHover && r.id === hoveredId;
+    const lineW = isHov ? baseLineW * 1.35 : baseLineW;
     const trk = r.track;
     const rt = isCleanStatic
       ? (r.meta?.total_time || trk[trk.length - 1][2])
@@ -321,12 +523,12 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     }
 
     // Soft translucent white halo for map contour readability
-    const trkAlpha = Math.max(0.25, Math.min(1, state.trackOpacity ?? 0.85));
+    const trkAlpha = isHov ? 1.0 : (hasHover ? 0.18 : Math.max(0.25, Math.min(1, state.trackOpacity ?? 0.85)));
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = `rgba(255,255,255,${(0.56 * trkAlpha).toFixed(2)})`;
-    ctx.lineWidth = lineW + (visRunners.length >= 8 ? 1.4 : 2.2) * us;
+    ctx.lineWidth = lineW + (visRunners.length >= 8 && !isHov ? 1.4 : 2.2) * us;
     ctx.beginPath();
     let started = false;
     for (let i = iStart; i <= iEnd; i++) {
@@ -443,23 +645,58 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     ctx.restore();
   }
 
-  // 7. Runner heading arrows (hidden in cleanStatic) + 2D de-overlapped pill tags
+  // 7. Runner heading arrows (hidden in cleanStatic) + anti-clutter pill tags
   if (!isCleanStatic) {
+    const tagMode = !state.showRunnerTag ? 'off' : (state.tagMode || 'smart');
     const crowdScale = visRunners.length >= 10 ? 0.80 : (visRunners.length >= 6 ? 0.90 : 1.0);
     const effArrowScale = (state.arrowScale || 1.0) * crowdScale;
+    const rankMap = new Map();
+    if (visRunners.length > 1) {
+      const stList = computeLivePkStandings(visRunners, globalT, state.selectedLegIdx, state.pkSyncMode, state.course);
+      stList.forEach((it, idx) => rankMap.set(it.r.id, idx + 1));
+    }
     const tagEntries = [];
+    let startAnchor = null;
+    let finishAnchor = null;
+
     for (const r of drawOrder) {
-      const rt = getRunnerTimeAtGlobal(r, globalT, state.selectedLegIdx, state.pkSyncMode);
-      const cur = getInterpolatedState(r.track, rt);
+      const isHov = hasHover && r.id === hoveredId;
+      const lc = computeRunnerLifecycle(r, globalT, state.selectedLegIdx, state.pkSyncMode, primary, state.course, visRunners.length);
+      if (!startAnchor && lc.startPt) startAnchor = lc.startPt;
+      if (!finishAnchor && lc.finishPt) finishAnchor = lc.finishPt;
+
       const refObj = headingRefs ? (headingRefs[r.id] || (headingRefs[r.id] = { val: 0 })) : (r._hRef || (r._hRef = { val: 0 }));
-      const heading = getHeadingAtTime(r.track, rt, refObj);
-      drawRunnerArrow(ctx, cur.pos[0], cur.pos[1], heading, r.color, us, effArrowScale);
-      if (state.showRunnerTag && r.tag) {
-        tagEntries.push({ r, x: cur.pos[0], y: cur.pos[1] });
+      const heading = getHeadingAtTime(r.track, lc.rt, refObj);
+      const useFade = (tagMode === 'smart' || tagMode === 'focus') && !isHov && visRunners.length >= 4;
+      const aAlpha = isHov ? 1.0 : (hasHover ? 0.22 : (useFade ? lc.arrowAlpha : 1.0));
+      const aScale = isHov ? (state.arrowScale || 1.0) : (useFade ? effArrowScale * lc.arrowScaleMul : effArrowScale);
+      drawRunnerArrow(ctx, lc.pos[0], lc.pos[1], heading, r.color, us, aScale, aAlpha);
+
+      if (tagMode !== 'off' && r.tag && (!hasHover || isHov)) {
+        tagEntries.push({
+          r,
+          tag: r.tag,
+          color: r.color,
+          x: lc.pos[0],
+          y: lc.pos[1],
+          rank: rankMap.get(r.id) || 999,
+          isPrimary: r === primary,
+          isHovered: isHov,
+          finished: lc.finished,
+          atStart: lc.atStart,
+          finishTagAlpha: lc.finishTagAlpha,
+        });
       }
     }
-    if (state.showRunnerTag && tagEntries.length) {
-      drawDeoverlappedRunnerTags(ctx, tagEntries, primary, us * effArrowScale);
+    if (tagMode !== 'off' && tagEntries.length) {
+      drawSmartRunnerTags(ctx, tagEntries, {
+        tagMode,
+        visCount: visRunners.length,
+        s: us * effArrowScale,
+        startAnchor,
+        finishAnchor,
+        lang: state.lang,
+      });
     }
   }
 

@@ -160,7 +160,7 @@ function tick(now) {
     const sig = [
       Math.round(state.currentTime * 10), state.selectedLegIdx, state.colorMode, state.trailMode,
       state.showOverprint ? 1 : 0, state.showSlowZones ? 1 : 0, state.showSplitLabels ? 1 : 0,
-      state.showRunnerTag ? 1 : 0, state.lineWidth, state.arrowScale, state.pkSyncMode,
+      state.showRunnerTag ? 1 : 0, state.tagMode, state.lineWidth, state.arrowScale, state.pkSyncMode,
       Math.round(state.camX), Math.round(state.camY), Math.round(state.zoom * 100),
       document.getElementById('selVidScope')?.value, document.getElementById('selVidCam')?.value,
       document.getElementById('selVidAspect')?.value, document.getElementById('rngVidZoom')?.value,
@@ -236,7 +236,10 @@ function bindEvents() {
   document.getElementById('chkSlowZones').addEventListener('change', e => { state.showSlowZones = e.target.checked; });
   document.getElementById('chkSplitLabels').addEventListener('change', e => { state.showSplitLabels = e.target.checked; });
   document.getElementById('chkStraightRef').addEventListener('change', e => { state.showStraightRef = e.target.checked; });
-  document.getElementById('chkRunnerTag').addEventListener('change', e => { state.showRunnerTag = e.target.checked; });
+  document.getElementById('selTagMode')?.addEventListener('change', e => {
+    state.tagMode = e.target.value;
+    state.showRunnerTag = e.target.value !== 'off';
+  });
 
   document.getElementById('btnClearLeg').addEventListener('click', () => clearSelectedLeg());
   document.getElementById('selLegSort').addEventListener('change', e => { state.sortBy = e.target.value; refreshAllViews(); });
@@ -647,6 +650,13 @@ window.__OREPLAY__ = {
   renderPkPanel,
   setPkVisibilityPreset,
   MAX_RUNNERS,
+  setTagMode: mode => {
+    const m = ['smart', 'focus', 'all', 'off'].includes(mode) ? mode : 'smart';
+    state.tagMode = m;
+    state.showRunnerTag = m !== 'off';
+    const sel = document.getElementById('selTagMode');
+    if (sel) sel.value = m;
+  },
   setLang: lang => {
     state.lang = lang;
     applyI18n(lang);

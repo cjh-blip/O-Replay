@@ -185,6 +185,11 @@ window.addEventListener('load', () => {
       const presetSoloOk = api.state.runners.filter(r => r.visible).length === 1;
       api.setPkVisibilityPreset('all');
       const presetAllOk = api.state.runners.filter(r => r.visible).length === 15;
+      const selTag = document.getElementById('selTagMode');
+      api.setTagMode('focus');
+      const tagFocusOk = !!selTag && selTag.value === 'focus' && api.state.tagMode === 'focus' && api.state.showRunnerTag === true;
+      api.setTagMode('smart');
+      const tagSmartOk = !!selTag && selTag.value === 'smart' && api.state.tagMode === 'smart' && api.state.showRunnerTag === true;
       api.state.runners = origRunners;
       api.state.primaryRunnerIdx = origPrimary;
       api.renderPkPanel();
@@ -329,6 +334,8 @@ window.addEventListener('load', () => {
         presetTop5Ok,
         presetSoloOk,
         presetAllOk,
+        tagFocusOk,
+        tagSmartOk,
         followZoomOk,
         legFixedOk,
         legApproachOk,
@@ -448,6 +455,7 @@ window.addEventListener('load', () => {
         assert rep['maxRunnersOk'], f'MAX_RUNNERS != 30: {rep}'
         assert rep['multiRowFooterOk'], f'multi-row static PNG footer did not expand: {rep}'
         assert rep['presetTop5Ok'] and rep['presetSoloOk'] and rep['presetAllOk'], f'PK presets failed: {rep}'
+        assert rep['tagFocusOk'] and rep['tagSmartOk'], f'tagMode toggle failed: {rep}'
         assert rep['followZoomOk'], f'follow mode zoom failed: {rep}'
         assert rep['legFixedOk'] and rep['legApproachOk'], f'live tripod camera modes failed: {rep}'
         print('PASS  web E2E report:', rep)

@@ -35,6 +35,14 @@ function setLayerCheck(id, stateKey, flag) {
   if (chk) chk.checked = !!flag;
 }
 
+function setTagModeUi(mode) {
+  const m = ['smart', 'focus', 'all', 'off'].includes(mode) ? mode : 'smart';
+  state.tagMode = m;
+  state.showRunnerTag = m !== 'off';
+  const sel = document.getElementById('selTagMode');
+  if (sel) sel.value = m;
+}
+
 export function updateGpxClockInfo() {
   const el = document.getElementById('gpxClockInfo');
   if (!el) return;
@@ -501,7 +509,7 @@ export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;
   setOverprintVisible(true);
-  setLayerCheck('chkRunnerTag', 'showRunnerTag', true);
+  setTagModeUi('smart');
   setLayerCheck('chkSplitLabels', 'showSplitLabels', true);
   updateGpxClockInfo();
   document.getElementById('selectedLegBadge')?.classList.add('hidden');
@@ -706,10 +714,10 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
         state.pendingGpx = gpx;
         if (state.runners.length === 1) {
           state.primaryRunnerIdx = 0;
-          setLayerCheck('chkRunnerTag', 'showRunnerTag', false);
+          setTagModeUi('off');
           setLayerCheck('chkSplitLabels', 'showSplitLabels', false);
         } else {
-          setLayerCheck('chkRunnerTag', 'showRunnerTag', true);
+          setTagModeUi('smart');
         }
         updateGpxClockInfo();
         if (!state.imgLoaded) {

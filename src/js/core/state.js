@@ -67,6 +67,8 @@ export const state = {
   showSplitLabels: true,
   showStraightRef: true,
   showRunnerTag: true,
+  tagMode: 'smart',     // 'smart' | 'focus' | 'all' | 'off'
+  hoveredRunnerId: null,
   selectedLegIdx: null,
   sortBy: 'order',
   lineWidth: 4.2,

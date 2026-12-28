@@ -22,7 +22,8 @@ import {
   findNearestTrackPoint,
 } from '../src/js/core/align.js';
 import { MAX_RUNNERS, RUNNER_PALETTE, getRunnerColor, state } from '../src/js/core/state.js';
-import { buildRunnerLegs, detectSlowZones, buildPkComparison, computeLivePkStandings } from '../src/js/core/metrics.js';
+import { buildRunnerLegs, detectSlowZones, buildPkComparison, computeLivePkStandings, computeRunnerLifecycle } from '../src/js/core/metrics.js';
+import { computeSmartTagLayout } from '../src/js/render/scene-renderer.js';
 import { buildLegShotPlan, resolveLegShotAtTime } from '../src/js/core/camera.js';
 import {
   parseClockTimeSec,
@@ -548,6 +549,82 @@ test('v1.4.0 Mass-PK palette, shared ENU origin, smart standings & 15-runner mat
   assert.equal(cmp15.runners.length, 15);
   assert.equal(cmp15.rows[0].entries[0].isBest, true);
   assert.equal(cmp15.rows[0].entries[14].gap, 14 * 35);
+});
+
+// 18. v1.5.0 Scientific anti-clutter lifecycle & smart tag layout
+test('v1.5.0 computeRunnerLifecycle & computeSmartTagLayout anti-clutter rules', () => {
+  const course = { scalePxPerM: 1.0, controls: [{ id: '4', x: 0, y: 0 }, { id: '5', x: 1000, y: 0 }] };
+  const r1 = {
+    id: 'r1', tag: '1105', color: '#2563eb', visible: true,
+    track: [[0, 0, 0, 0, 3, 0, 0, 0, 0], [1000, 0, 100, 1000, 3, 0, 0, 0, 0]],
+    legs: [{ id: '4→5', i1: 0, i2: 1, t1: 0, t2: 100, dt: 100, detour: 0 }],
+    meta: { total_time: 100, total_dist: 1000 },
+  };
+  state.runners = [r1];
+  state.primaryRunnerIdx = 0;
+
+  const lcStart = computeRunnerLifecycle(r1, 2, 0, 'leg', r1, course, 15);
+  assert.equal(lcStart.atStart, true);
+  assert.equal(lcStart.finished, false);
+  assert.equal(lcStart.finishTagAlpha, 1);
+
+  const lcMid = computeRunnerLifecycle(r1, 50, 0, 'leg', r1, course, 15);
+  assert.equal(lcMid.atStart, false);
+  assert.equal(lcMid.finished, false);
+
+  const lcFade = computeRunnerLifecycle(r1, 125, 0, 'leg', r1, course, 15);
+  assert.equal(lcFade.finished, true);
+  assert.ok(lcFade.finishTagAlpha > 0 && lcFade.finishTagAlpha < 1, `Expected fading alpha, got ${lcFade.finishTagAlpha}`);
+
+  const lcDone = computeRunnerLifecycle(r1, 140, 0, 'leg', r1, course, 15);
+  assert.equal(lcDone.finishTagAlpha, 0);
+  assert.equal(lcDone.arrowAlpha, 0.28);
+  assert.equal(lcDone.arrowScaleMul, 0.58);
+
+  // Start cluster: 15 runners at start -> 0 individual tags + 1 start cluster badge
+  const startEntries = Array.from({ length: 15 }, (_, i) => ({
+    r: { id: 's' + i }, tag: String(1000 + i), color: '#2563eb', x: 0, y: 0,
+    rank: i + 1, isPrimary: i === 0, isHovered: false, finished: false, atStart: true, finishTagAlpha: 1,
+  }));
+  const layStart = computeSmartTagLayout(startEntries, { tagMode: 'smart', visCount: 15, s: 1, startAnchor: { x: 0, y: 0 }, finishAnchor: { x: 1000, y: 0 }, lang: 'zh' });
+  assert.equal(layStart.tags.length, 0);
+  assert.equal(layStart.clusterBadges.length, 1);
+  assert.equal(layStart.clusterBadges[0].kind, 'start');
+  assert.equal(layStart.clusterBadges[0].count, 15);
+
+  // Finish cluster: 10 finished (>35s) + 5 active isolated
+  const lateEntries = Array.from({ length: 15 }, (_, i) => ({
+    r: { id: 'l' + i }, tag: String(1000 + i), color: '#16a34a',
+    x: i < 10 ? 1000 : 200 + i * 120, y: i < 10 ? 0 : 300,
+    rank: i + 1, isPrimary: i === 0, isHovered: false,
+    finished: i < 10, atStart: false, finishTagAlpha: i < 10 ? 0 : 1,
+  }));
+  const layLate = computeSmartTagLayout(lateEntries, { tagMode: 'smart', visCount: 15, s: 1, startAnchor: { x: 0, y: 0 }, finishAnchor: { x: 1000, y: 0 }, lang: 'zh' });
+  assert.equal(layLate.clusterBadges.length, 1);
+  assert.equal(layLate.clusterBadges[0].kind, 'finish');
+  assert.equal(layLate.clusterBadges[0].count, 10);
+  assert.equal(layLate.tags.length, 5);
+  assert.ok(layLate.tags.every(tg => !tg.leader), 'Smart mode must never emit spiderweb leader lines');
+
+  // Tight pack of 4 runners at exact same point -> 1 pill with packExtra === 3
+  const packEntries = Array.from({ length: 4 }, (_, i) => ({
+    r: { id: 'p' + i }, tag: '100' + i, color: '#ea580c', x: 500, y: 500,
+    rank: i + 1, isPrimary: i === 0, isHovered: false, finished: false, atStart: false, finishTagAlpha: 1,
+  }));
+  const layPack = computeSmartTagLayout(packEntries, { tagMode: 'smart', visCount: 10, s: 1, lang: 'zh' });
+  assert.equal(layPack.tags.length, 1);
+  assert.equal(layPack.tags[0].packExtra, 3);
+  assert.equal(layPack.tags[0].leader, false);
+
+  // Focus mode keeps at most primary + Top 3
+  const layFocus = computeSmartTagLayout(lateEntries, { tagMode: 'focus', visCount: 15, s: 1, startAnchor: { x: 0, y: 0 }, finishAnchor: { x: 1000, y: 0 }, lang: 'zh' });
+  assert.equal(layFocus.tags.length, 0); // Top 3 all finished & faded out; finish cluster badge summarizes
+  const focusActive = Array.from({ length: 10 }, (_, i) => ({
+    r: { id: 'f' + i }, tag: '100' + i, color: '#2563eb', x: 100 + i * 160, y: 200,
+    rank: i + 1, isPrimary: i === 7, isHovered: false, finished: false, atStart: false, finishTagAlpha: 1,
+  }));
+  const layFocusActive = computeSmartTagLayout(focusActive, { tagMode: 'focus', visCount: 10, s: 1, lang: 'zh' });
+  assert.equal(layFocusActive.tags.length, 4); // Top 3 + primary (#8)
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);
