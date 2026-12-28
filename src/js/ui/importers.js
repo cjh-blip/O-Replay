@@ -6,7 +6,7 @@ import { RUNNER_PALETTE, state, getPrimaryRunner } from '../core/state.js';
 import {
   parseGpxXml, parsePpenOrIofXml, detectAndParseJson, parseOsimCourseJson,
 } from '../core/parsers.js';
-import { applyGpxAlignment, snapControlsToTrackDP } from '../core/align.js';
+import { applyGpxAlignment, snapControlsToTrackDP, createDefaultAlignPins, transformAnchors } from '../core/align.js';
 import { computeTrackStats, buildRunnerLegs, detectSlowZones } from '../core/metrics.js';
 import { refreshAllViews, switchTab } from './panels.js';
 import { applyViewPreset, setPickMode } from './viewport.js';
@@ -16,6 +16,60 @@ let _gpxSeq = 0;
 function isCrossOriginHttp(url) {
   if (!/^https?:\/\//i.test(url)) return false;
   try { return new URL(url).origin !== window.location.origin; } catch (_) { return false; }
+}
+
+export function updateAlignUi() {
+  const hasGpx = state.runners.some(r => r.source === 'gpx' && r._gpxRaw);
+  const tb = document.getElementById('alignToolbar');
+  if (tb) tb.classList.toggle('hidden', !(state.alignMode && hasGpx));
+  const banner = document.getElementById('noMapBanner');
+  if (banner) banner.classList.toggle('hidden', !(hasGpx && !state.imgLoaded));
+  const btn = document.getElementById('btnToggleAlign');
+  if (btn) {
+    btn.disabled = !hasGpx;
+    btn.classList.toggle('active', state.alignMode && hasGpx);
+    btn.textContent = t(state.lang, (state.alignMode && hasGpx) ? 'imp.exitAlign' : 'imp.enterAlign');
+  }
+  const rstBtn = document.getElementById('btnResetAlign');
+  if (rstBtn) rstBtn.disabled = !hasGpx;
+}
+
+export function setAlignMode(enabled) {
+  const next = !!enabled;
+  const firstGpx = state.runners.find(r => r.source === 'gpx' && r._gpxRaw);
+  if (next && !firstGpx) {
+    showToast(state.lang === 'en' ? 'Import a GPX track first' : '请先导入 GPX 轨迹');
+    return;
+  }
+  state.alignMode = next;
+  if (next) {
+    setPickMode(null);
+    if (!state.customAnchors.length && firstGpx) {
+      state.customAnchors = createDefaultAlignPins(firstGpx._gpxRaw, state.course.imgW, state.course.imgH);
+      realignAllGpxRunners({ fast: true });
+    }
+  } else {
+    state.hoveredPinIdx = -1;
+    state.hoveredTrack = false;
+  }
+  updateAlignUi();
+  refreshAllViews();
+}
+
+export function resetGpxAlignment(mapCanvas) {
+  const firstGpx = state.runners.find(r => r.source === 'gpx' && r._gpxRaw);
+  if (!firstGpx) return;
+  state.customAnchors = createDefaultAlignPins(firstGpx._gpxRaw, state.course.imgW, state.course.imgH);
+  state.anchorsNeedMapRefit = !state.imgLoaded;
+  realignAllGpxRunners({ fast: false });
+  if (mapCanvas) applyViewPreset(mapCanvas, 'full', false);
+  showToast(state.lang === 'en' ? 'Track position reset' : '已重置轨迹位置');
+}
+
+export function nudgeGpxAlignment(opts) {
+  if (!state.customAnchors.length) return;
+  state.customAnchors = transformAnchors(state.customAnchors, opts);
+  realignAllGpxRunners({ fast: false });
 }
 
 function assignMapImageSrc(mapImg, mapCanvas, mapSrcUrl, onLoadedStatus) {
@@ -32,13 +86,27 @@ function assignMapImageSrc(mapImg, mapCanvas, mapSrcUrl, onLoadedStatus) {
     state.imgLoaded = true;
     state.course.imgW = mapImg.naturalWidth || state.course.imgW;
     state.course.imgH = mapImg.naturalHeight || state.course.imgH;
+    const firstGpx = state.runners.find(r => r.source === 'gpx' && r._gpxRaw);
+    if (firstGpx && (state.anchorsNeedMapRefit || state.customAnchors.length === 0)) {
+      state.customAnchors = createDefaultAlignPins(firstGpx._gpxRaw, state.course.imgW, state.course.imgH);
+      state.anchorsNeedMapRefit = false;
+      state.alignMode = true;
+      realignAllGpxRunners({ fast: false });
+      showToast(
+        state.lang === 'en'
+          ? 'Map loaded — drag track to move, drag A/B pins to rotate & scale'
+          : '底图已载入：直接拖轨迹平移，拖 A/B 图钉旋转缩放'
+      );
+    }
     applyViewPreset(mapCanvas, 'full', true);
     if (onLoadedStatus) onLoadedStatus(mapImg.naturalWidth, mapImg.naturalHeight);
+    updateAlignUi();
     refreshAllViews();
   };
   mapImg.onerror = () => {
     state.imgLoaded = false;
     setStatus('importStatus', state.lang === 'en' ? 'Failed to load map image.' : '地图图片加载失败。');
+    updateAlignUi();
     refreshAllViews();
   };
   mapImg.src = mapSrcUrl;
@@ -59,9 +127,14 @@ export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   state.customAnchors = [];
   state.draftControls = [];
   state.pendingGpx = null;
+  state.alignMode = false;
+  state.anchorsNeedMapRefit = false;
+  state.hoveredPinIdx = -1;
+  state.hoveredTrack = false;
   document.getElementById('selectedLegBadge')?.classList.add('hidden');
   const ppBtn = document.getElementById('btnPlayPause');
   if (ppBtn) ppBtn.innerHTML = `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
+  updateAlignUi();
 
   if (mapSrcUrl) {
     assignMapImageSrc(mapImg, mapCanvas, mapSrcUrl);
@@ -89,7 +162,8 @@ export async function loadQingshilingDemo(mapImg, mapCanvas) {
   }
 }
 
-export function realignAllGpxRunners() {
+export function realignAllGpxRunners(opts = {}) {
+  const fast = !!opts.fast;
   const dual = !!document.getElementById('chkDualMap')?.checked;
   const gpxRunners = state.runners.filter(r => r.source === 'gpx' && r._gpxRaw);
   if (!gpxRunners.length) return;
@@ -98,23 +172,30 @@ export function realignAllGpxRunners() {
   for (const r of gpxRunners) {
     const res = applyGpxAlignment(r._gpxRaw, state.customAnchors, state.course.imgW, state.course.imgH, dual);
     r.track = res.track;
-    r.slowZones = detectSlowZones(res.track, res.scalePxPerM);
-    r.meta = computeTrackStats(res.track);
-    if (r.controls?.length >= 2) {
-      try {
-        const snap = snapControlsToTrackDP(r.controls, r.track);
-        r.controls = snap.matchedControls;
-        r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
-      } catch (_) {}
+    if (!fast) {
+      r.slowZones = detectSlowZones(res.track, res.scalePxPerM);
+      r.meta = computeTrackStats(res.track);
+      if (r.controls?.length >= 2) {
+        try {
+          const snap = snapControlsToTrackDP(r.controls, r.track);
+          r.controls = snap.matchedControls;
+          r.legs = buildRunnerLegs(r.track, r.controls, res.scalePxPerM);
+        } catch (_) {}
+      }
     }
     lastRes = res;
   }
   if (lastRes) {
     state.course.scalePxPerM = lastRes.scalePxPerM;
-    document.getElementById('anchorFitInfo').textContent =
-      `${lastRes.mode} · ${lastRes.rmsPx > 0 ? `RMS ${lastRes.rmsPx.toFixed(1)} px` : (state.lang === 'en' ? 'Add >=2 anchors' : '请添加 ≥2 个锚点')}`;
+    const fitEl = document.getElementById('anchorFitInfo');
+    if (fitEl) {
+      fitEl.textContent = `${lastRes.mode} · ${state.customAnchors.length} ${state.lang === 'en' ? 'pins' : '图钉'} · ${lastRes.rmsPx > 0 ? `RMS ${lastRes.rmsPx.toFixed(1)} px` : (state.lang === 'en' ? 'Drag pins to align' : '拖动图钉对齐')}`;
+    }
   }
-  refreshAllViews();
+  if (!fast) {
+    updateAlignUi();
+    refreshAllViews();
+  }
 }
 
 export function importMapFile(mapImg, mapCanvas, file) {
@@ -196,6 +277,9 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
         }
         _gpxSeq += 1;
         const dual = !!document.getElementById('chkDualMap')?.checked;
+        if (!state.customAnchors.length) {
+          state.customAnchors = createDefaultAlignPins(gpx, state.course.imgW, state.course.imgH);
+        }
         const aligned = applyGpxAlignment(gpx, state.customAnchors, state.course.imgW, state.course.imgH, dual);
         state.course.scalePxPerM = aligned.scalePxPerM;
         const idx = state.runners.length;
@@ -216,15 +300,61 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
         state.runners.push(runnerObj);
         state.pendingGpx = gpx;
         if (state.runners.length === 1) state.primaryRunnerIdx = 0;
-        document.getElementById('anchorFitInfo').textContent =
-          `${aligned.mode} · ${aligned.rmsPx > 0 ? `RMS ${aligned.rmsPx.toFixed(1)} px` : (state.lang === 'en' ? 'Add >=2 anchors' : '请添加 ≥2 个锚点')}`;
-        setStatus('importStatus', `GPX loaded (${state.runners.length}/5): ${f.name} (${gpx.enu.length} pts).`);
+        if (!state.imgLoaded) {
+          state.anchorsNeedMapRefit = true;
+          state.alignMode = false;
+        } else {
+          state.anchorsNeedMapRefit = false;
+          state.alignMode = true;
+        }
+        applyViewPreset(mapCanvas, 'full', true);
+        updateAlignUi();
+        const fitEl = document.getElementById('anchorFitInfo');
+        if (fitEl) {
+          fitEl.textContent = `${aligned.mode} · ${state.customAnchors.length} ${state.lang === 'en' ? 'pins' : '图钉'} · RMS ${aligned.rmsPx.toFixed(1)} px`;
+        }
+        if (state.imgLoaded) {
+          setStatus('importStatus', `GPX (${state.runners.length}/5): ${f.name} (${gpx.enu.length} pts)`);
+          showToast(
+            state.lang === 'en'
+              ? 'Drag track to move, drag A/B pins to rotate & scale'
+              : '直接拖轨迹平移，拖 A/B 图钉旋转缩放，点轨迹可加图钉'
+          );
+        } else {
+          setStatus(
+            'importStatus',
+            state.lang === 'en'
+              ? `GPX loaded (${gpx.enu.length} pts). Upload or drop a map image to align.`
+              : `已载入 GPX（${gpx.enu.length} 点），请上传或拖入比赛底图进行拖拽对齐。`
+          );
+          showToast(state.lang === 'en' ? 'GPX loaded — now upload a map image' : '已载入 GPX，请继续上传底图');
+        }
       } catch (err) {
         setStatus('importStatus', `GPX error: ${err.message}`);
       }
     }
   }
   refreshAllViews();
+}
+
+export async function handleDroppedFiles(mapImg, mapCanvas, fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const images = [];
+  const tracks = [];
+  const courses = [];
+  for (const f of files) {
+    const low = f.name.toLowerCase();
+    if (f.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|gif)$/.test(low)) images.push(f);
+    else if (/\.(ppen|xml)$/.test(low)) courses.push(f);
+    else if (/\.(gpx|json)$/.test(low)) tracks.push(f);
+  }
+  if (images.length) importMapFile(mapImg, mapCanvas, images[0]);
+  if (tracks.length) await importTrackFiles(mapImg, mapCanvas, tracks);
+  if (courses.length) await importCourseFile(courses[0]);
+  if (!images.length && !tracks.length && !courses.length) {
+    showToast(state.lang === 'en' ? 'Unsupported file type' : '不支持的文件格式');
+  }
 }
 
 export async function importCourseFile(file) {
@@ -253,6 +383,10 @@ export function resetToBlank() {
   state.draftControls = [];
   state.customAnchors = [];
   state.pendingGpx = null;
+  state.alignMode = false;
+  state.anchorsNeedMapRefit = false;
+  state.hoveredPinIdx = -1;
+  state.hoveredTrack = false;
   state.imgLoaded = false;
   state.mapSrc = '';
   state.course = {
@@ -275,6 +409,12 @@ export function resetToBlank() {
   document.getElementById('selectedLegBadge')?.classList.add('hidden');
   document.getElementById('anchorFitInfo').textContent = '--';
   document.getElementById('dpStatus').textContent = '';
+  const tagInp = document.getElementById('inpRunnerTag');
+  if (tagInp) tagInp.value = '';
+  const titleInp = document.getElementById('inpRaceTitle');
+  if (titleInp) titleInp.value = '';
+  setPickMode(null);
+  updateAlignUi();
   refreshAllViews();
   setStatus('importStatus', state.lang === 'en' ? 'Cleared. Upload map + GPX / O-SIM JSON.' : '已清空，请上传地图与 GPX 或 O-SIM JSON。');
 }

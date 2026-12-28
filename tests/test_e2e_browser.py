@@ -149,6 +149,53 @@ window.addEventListener('load', () => {
       api.setLang('zh');
       const zhTitle = document.getElementById('tabBtnExport').textContent;
 
+      // Test blank -> GPX without map -> map load auto-refit -> nudge transform -> Done -> Reset
+      const synthGpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1"><trk><name>TestRun</name><trkseg>
+  <trkpt lat="22.5000" lon="113.9000"><time>2026-12-28T01:00:00Z</time></trkpt>
+  <trkpt lat="22.5020" lon="113.9015"><time>2026-12-28T01:02:00Z</time></trkpt>
+  <trkpt lat="22.5045" lon="113.9040"><time>2026-12-28T01:05:00Z</time></trkpt>
+  <trkpt lat="22.5005" lon="113.9005"><time>2026-12-28T01:08:00Z</time></trkpt>
+</trkseg></trk></gpx>`;
+      api.resetToBlank();
+      const blankTagCleared = document.getElementById('inpRunnerTag')?.value === '';
+      await api.importTrackFiles([new File([synthGpx], 'TestRun.gpx', { type: 'application/gpx+xml' })]);
+      const gpxNoMapOk =
+        api.state.runners.length === 1 &&
+        api.state.customAnchors.length === 2 &&
+        api.state.anchorsNeedMapRefit === true &&
+        !document.getElementById('noMapBanner').classList.contains('hidden');
+
+      // Load a tiny 1x1 PNG as map image via canvas data URL -> File
+      const mc = document.createElement('canvas'); mc.width = 1600; mc.height = 1200;
+      const mctx = mc.getContext('2d'); mctx.fillStyle = '#fff'; mctx.fillRect(0, 0, 1600, 1200);
+      const mapBlob = await new Promise(res => mc.toBlob(res, 'image/png'));
+      api.importMapFile(new File([mapBlob], 'test_map.png', { type: 'image/png' }));
+      await new Promise(res => {
+        const tStart = Date.now();
+        const ivm = setInterval(() => {
+          if (api.state.imgLoaded || Date.now() - tStart > 4000) { clearInterval(ivm); res(); }
+        }, 50);
+      });
+      const mapLoadedAlignOk =
+        api.state.imgLoaded &&
+        api.state.anchorsNeedMapRefit === false &&
+        api.state.alignMode === true &&
+        !document.getElementById('alignToolbar').classList.contains('hidden') &&
+        document.getElementById('noMapBanner').classList.contains('hidden');
+
+      const xBefore = api.state.runners[0].track[0][0];
+      const yBefore = api.state.runners[0].track[0][1];
+      api.nudgeGpxAlignment({ dx: 20, dy: -15, rotateDeg: 5, scaleFactor: 1.1 });
+      const xAfter = api.state.runners[0].track[0][0];
+      const yAfter = api.state.runners[0].track[0][1];
+      const fitText = document.getElementById('anchorFitInfo')?.textContent || '';
+      const rmsMatch = /RMS\s+([\d.]+)\s+px/.exec(fitText);
+      const nudgeOk = Math.hypot(xAfter - xBefore, yAfter - yBefore) > 5 && rmsMatch && parseFloat(rmsMatch[1]) < 0.2;
+
+      document.getElementById('btnAlignDone').click();
+      const doneOk = api.state.alignMode === false && document.getElementById('alignToolbar').classList.contains('hidden');
+
       await fetch('/report', { method: 'POST', body: JSON.stringify({
         runners: api.state.runners.length,
         legs: api.state.runners[0].legs.length,
@@ -159,12 +206,20 @@ window.addEventListener('load', () => {
         xssEscaped,
         packedOk,
         packedDiag,
+        blankTagCleared,
+        gpxNoMapOk,
+        mapLoadedAlignOk,
+        nudgeOk,
+        doneOk,
         zoomLabel: document.getElementById('valVidZoom').textContent,
         staticSize: [sm.width, sm.height],
         jsErr: window.__err
       })});
 
-      // Record real PK video of leg 14->15 (44->45) using leg_approach
+      // Restore Qingshiling demo & record real PK video of leg 14->15 (44->45) using leg_approach
+      await api.loadQingshilingDemo();
+      await new Promise(res => setTimeout(res, 600));
+      api.selectLeg(14);
       api.exportTrajectoryVideo({
         scope: 'leg',
         camMode: 'leg_approach',
@@ -255,11 +310,16 @@ window.addEventListener('load', () => {
         assert 'err' not in received, f'E2E error: {received["err"]}'
         assert 'report' in received and 'video' in received and 'static_png' in received, 'Missing E2E payloads'
         rep = received['report']
-        assert rep['jsErr'] == [] and rep['fixedDelta'] == 0 and rep['runners'] == 2, f'Report assertion fail: {rep}'
+        assert rep['jsErr'] == [] and rep['fixedDelta'] == 0, f'Report assertion fail: {rep}'
         assert rep['neutralCredit'], f'Unexpected header subtitle in DOM: {rep}'
         assert re.fullmatch(r'\d+(?:\.\d+)?×', rep['zoomLabel']), f'Zoom label must be multiplier only: {rep}'
         assert rep['xssEscaped'], f'XSS escaping check failed: {rep}'
         assert rep['packedOk'], f'Offline HTML packer check failed: {rep}'
+        assert rep['blankTagCleared'], f'resetToBlank did not clear inpRunnerTag: {rep}'
+        assert rep['gpxNoMapOk'], f'GPX without map failed: {rep}'
+        assert rep['mapLoadedAlignOk'], f'Map load auto-refit failed: {rep}'
+        assert rep['nudgeOk'], f'nudgeGpxAlignment failed: {rep}'
+        assert rep['doneOk'], f'btnAlignDone exit failed: {rep}'
         print('PASS  web E2E report:', rep)
 
         # Save static clean track map PNG + lightweight JPEG

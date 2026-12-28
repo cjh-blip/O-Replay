@@ -26,6 +26,7 @@ import {
 import {
   loadBundle, loadQingshilingDemo, realignAllGpxRunners,
   importMapFile, importTrackFiles, importCourseFile, resetToBlank, runDpSnapOnRunners,
+  setAlignMode, resetGpxAlignment, nudgeGpxAlignment, updateAlignUi, handleDroppedFiles,
 } from './ui/importers.js';
 
 const mapCanvas = document.getElementById('mapCanvas');
@@ -122,6 +123,8 @@ function bindEvents() {
       realignAllGpxRunners();
       showToast(`Anchor ${id} added`);
     },
+    onAlignDrag: () => realignAllGpxRunners({ fast: true }),
+    onAlignCommit: () => realignAllGpxRunners({ fast: false }),
   });
   bindProfileInteractions(profileCanvas, () => {
     updateHUD();
@@ -131,6 +134,7 @@ function bindEvents() {
   document.getElementById('btnLangToggle').addEventListener('click', () => {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     applyI18n(state.lang);
+    updateAlignUi();
     refreshAllViews();
   });
   document.querySelectorAll('.dock-tab').forEach(btn => {
@@ -222,8 +226,49 @@ function bindEvents() {
   document.getElementById('btnLoadDemo').addEventListener('click', () => loadQingshilingDemo(mapImg, mapCanvas));
   document.getElementById('btnStartBlank').addEventListener('click', () => resetToBlank());
 
-  document.getElementById('btnPickAnchor').addEventListener('click', () => setPickMode('anchor'));
-  document.getElementById('btnPickCoursePt').addEventListener('click', () => setPickMode('course'));
+  document.getElementById('btnToggleAlign')?.addEventListener('click', () => setAlignMode(!state.alignMode));
+  document.getElementById('btnResetAlign')?.addEventListener('click', () => resetGpxAlignment(mapCanvas));
+  document.getElementById('btnAlignReset')?.addEventListener('click', () => resetGpxAlignment(mapCanvas));
+  document.getElementById('btnAlignDone')?.addEventListener('click', () => setAlignMode(false));
+  document.getElementById('btnRotL5')?.addEventListener('click', () => nudgeGpxAlignment({ rotateDeg: -5 }));
+  document.getElementById('btnRotL1')?.addEventListener('click', () => nudgeGpxAlignment({ rotateDeg: -1 }));
+  document.getElementById('btnRotR1')?.addEventListener('click', () => nudgeGpxAlignment({ rotateDeg: 1 }));
+  document.getElementById('btnRotR5')?.addEventListener('click', () => nudgeGpxAlignment({ rotateDeg: 5 }));
+  document.getElementById('btnScaleDn')?.addEventListener('click', () => nudgeGpxAlignment({ scaleFactor: 0.95 }));
+  document.getElementById('btnScaleUp')?.addEventListener('click', () => nudgeGpxAlignment({ scaleFactor: 1.05 }));
+  document.getElementById('btnQuickUploadMap')?.addEventListener('click', () => document.getElementById('fileMapInput')?.click());
+
+  // Full-viewport drag-and-drop for map images, GPX, O-SIM JSON, .ppen, IOF XML
+  const dropOverlay = document.getElementById('dropOverlay');
+  let dragDepth = 0;
+  const hasFiles = e => Array.from(e.dataTransfer?.types || []).includes('Files');
+  window.addEventListener('dragenter', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth++;
+    dropOverlay?.classList.remove('hidden');
+  });
+  window.addEventListener('dragover', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+  });
+  window.addEventListener('dragleave', e => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropOverlay?.classList.add('hidden');
+  });
+  window.addEventListener('drop', async e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    dropOverlay?.classList.add('hidden');
+    await handleDroppedFiles(mapImg, mapCanvas, e.dataTransfer.files);
+  });
+
+  document.getElementById('btnPickCoursePt').addEventListener('click', () => {
+    if (state.alignMode) setAlignMode(false);
+    setPickMode('course');
+  });
   document.getElementById('btnClearCoursePts').addEventListener('click', () => {
     state.draftControls = [];
     document.getElementById('dpStatus').textContent = '';
@@ -362,9 +407,15 @@ window.__OREPLAY__ = {
   setLang: lang => {
     state.lang = lang;
     applyI18n(lang);
+    updateAlignUi();
     refreshAllViews();
   },
   loadQingshilingDemo: () => loadQingshilingDemo(mapImg, mapCanvas),
+  importTrackFiles: files => importTrackFiles(mapImg, mapCanvas, files),
+  importMapFile: file => importMapFile(mapImg, mapCanvas, file),
+  resetToBlank: () => resetToBlank(),
+  setAlignMode: enabled => setAlignMode(enabled),
+  nudgeGpxAlignment: opts => nudgeGpxAlignment(opts),
 };
 
 // Boot

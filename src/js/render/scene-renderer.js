@@ -233,14 +233,15 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     }
 
     // Active stroke segment bounds
+    const fullBrightTrack = !isCleanStatic && (state.alignMode || !state.imgLoaded);
     let iStart = 0;
-    const iEnd = isCleanStatic ? trk.length - 1 : Math.max(0, curIdx);
-    if (!isCleanStatic && state.trailMode === 'comet') {
+    const iEnd = (isCleanStatic || fullBrightTrack) ? trk.length - 1 : Math.max(0, curIdx);
+    if (!isCleanStatic && !fullBrightTrack && state.trailMode === 'comet') {
       const tCut = rt - 60;
       while (iStart < iEnd && trk[iStart][2] < tCut) iStart++;
     }
     // In leg sync mode during video/playback with a selected leg, emphasize that leg cleanly
-    const useSegHighlight = !isCleanStatic && selectedLeg && r.legs?.[state.selectedLegIdx] && state.pkSyncMode === 'leg';
+    const useSegHighlight = !isCleanStatic && !fullBrightTrack && selectedLeg && r.legs?.[state.selectedLegIdx] && state.pkSyncMode === 'leg';
     if (useSegHighlight) {
       iStart = Math.max(iStart, r.legs[state.selectedLegIdx].i1);
     }
@@ -258,7 +259,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
         ctx.moveTo(trk[i][0], trk[i][1]); started = true;
       } else ctx.lineTo(trk[i][0], trk[i][1]);
     }
-    if (!isCleanStatic && iEnd >= iStart) ctx.lineTo(cur.pos[0], cur.pos[1]);
+    if (!isCleanStatic && !fullBrightTrack && iEnd >= iStart) ctx.lineTo(cur.pos[0], cur.pos[1]);
     ctx.stroke();
     ctx.restore();
 
@@ -276,13 +277,13 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
           ctx.moveTo(trk[i][0], trk[i][1]); started = true;
         } else ctx.lineTo(trk[i][0], trk[i][1]);
       }
-      if (!isCleanStatic && iEnd >= iStart) ctx.lineTo(cur.pos[0], cur.pos[1]);
+      if (!isCleanStatic && !fullBrightTrack && iEnd >= iStart) ctx.lineTo(cur.pos[0], cur.pos[1]);
       ctx.stroke();
     } else {
       for (let i = Math.max(1, iStart + 1); i <= iEnd; i++) {
         if (trk[i][8] !== trk[i - 1][8] || (trk[i][2] - trk[i - 1][2] > 30)) continue;
         const age = rt - trk[i][2];
-        const alpha = (!isCleanStatic && state.trailMode === 'comet') ? Math.max(0.12, 1 - age / 60) : 1;
+        const alpha = (!isCleanStatic && !fullBrightTrack && state.trailMode === 'comet') ? Math.max(0.12, 1 - age / 60) : 1;
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = effectiveColorMode === 'hr' ? hrToColor(trk[i][6]) : paceToColor(trk[i][4]);
         ctx.beginPath();
@@ -290,7 +291,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
         ctx.lineTo(trk[i][0], trk[i][1]);
         ctx.stroke();
       }
-      if (!isCleanStatic && iEnd >= iStart && trk[iEnd]) {
+      if (!isCleanStatic && !fullBrightTrack && iEnd >= iStart && trk[iEnd]) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = effectiveColorMode === 'hr' ? hrToColor(cur.pt[6]) : paceToColor(cur.pt[4]);
         ctx.beginPath();
@@ -376,6 +377,86 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
       drawRunnerArrow(ctx, cur.pos[0], cur.pos[1], heading, r.color, r.tag, state.showRunnerTag, us, state.arrowScale || 1.0);
     }
   }
+
+  // 8. Draggable alignment pins (only in alignMode)
+  if (!isCleanStatic && state.alignMode && state.customAnchors?.length) {
+    drawAlignPins(ctx, state);
+  }
+}
+
+export function drawAlignPins(ctx, state) {
+  const anchors = state.customAnchors || [];
+  if (!anchors.length) return;
+  const px = 1 / Math.max(0.08, state.zoom || 1);
+  const colors = ['#16a34a', '#2563eb', '#9333ea', '#d97706', '#e11d48'];
+
+  ctx.save();
+  if (anchors.length === 2) {
+    ctx.save();
+    ctx.setLineDash([6 * px, 5 * px]);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 1.6 * px;
+    ctx.beginPath();
+    ctx.moveTo(anchors[0].x, anchors[0].y);
+    ctx.lineTo(anchors[1].x, anchors[1].y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  for (let i = 0; i < anchors.length; i++) {
+    const a = anchors[i];
+    const col = colors[i % colors.length];
+    const hovered = state.hoveredPinIdx === i;
+    const r = (hovered ? 17 : 14) * px;
+
+    // Outer translucent ring with white halo so underlying map stays visible
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = hovered ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    ctx.lineWidth = 5 * px;
+    ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+    ctx.stroke();
+    ctx.lineWidth = 2.6 * px;
+    ctx.strokeStyle = col;
+    ctx.stroke();
+
+    // Crisp crosshair + center dot at exact anchor point
+    const ch = 7 * px;
+    ctx.lineWidth = 1.6 * px;
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(a.x - ch, a.y); ctx.lineTo(a.x + ch, a.y);
+    ctx.moveTo(a.x, a.y - ch); ctx.lineTo(a.x, a.y + ch);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(a.x, a.y, 2.5 * px, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+
+    // Offset pill label
+    let lbl = String(a.id || i);
+    if (a.id === 'A') lbl = state.lang === 'en' ? 'A Start' : 'A 起点';
+    else if (a.id === 'B') lbl = state.lang === 'en' ? 'B Far' : 'B 远点';
+    ctx.font = `700 ${11.5 * px}px system-ui, "Microsoft YaHei", sans-serif`;
+    const tw = ctx.measureText(lbl).width;
+    const lx = a.x + 14 * px;
+    const ly = a.y - 20 * px;
+    const pw = tw + 10 * px;
+    const ph = 18 * px;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(lx, ly, pw, ph, 5 * px);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4 * px;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(lbl, lx + 5 * px, ly + ph / 2 + 0.5 * px);
+  }
+  ctx.restore();
 }
 
 export function drawMainMapViewfinder(ctx, fr, stateZoom, lang) {

@@ -100,6 +100,32 @@
           <!-- Pick-mode banner -->
           <div id="pickBanner" class="pick-banner hidden"></div>
 
+          <!-- Direct-manipulation GPX alignment floating toolbar -->
+          <div id="alignToolbar" class="align-toolbar hidden">
+            <span class="align-hint" data-i18n="align.hint">拖轨迹平移 · 拖 A/B 图钉旋转缩放 · 点轨迹加图钉</span>
+            <div class="align-btns">
+              <button id="btnRotL5" class="align-btn" type="button" title="Rotate -5°">⟲5°</button>
+              <button id="btnRotL1" class="align-btn" type="button" title="Rotate -1°">⟲1°</button>
+              <button id="btnRotR1" class="align-btn" type="button" title="Rotate +1°">⟳1°</button>
+              <button id="btnRotR5" class="align-btn" type="button" title="Rotate +5°">⟳5°</button>
+              <button id="btnScaleDn" class="align-btn" type="button" title="Scale 95%">－缩放</button>
+              <button id="btnScaleUp" class="align-btn" type="button" title="Scale 105%">＋缩放</button>
+              <button id="btnAlignReset" class="align-btn" type="button" data-i18n="align.reset">重置</button>
+              <button id="btnAlignDone" class="align-done-btn" type="button" data-i18n="align.done">完成对齐</button>
+            </div>
+          </div>
+
+          <!-- Banner shown when GPX loaded without a map image -->
+          <div id="noMapBanner" class="no-map-banner hidden">
+            <span data-i18n="align.noMap">已载入轨迹（暂无底图），上传比赛底图即可直接拖拽对齐</span>
+            <button id="btnQuickUploadMap" class="align-done-btn" type="button" data-i18n="imp.mapBtn">上传地图图片</button>
+          </div>
+
+          <!-- Full-map drag-and-drop overlay -->
+          <div id="dropOverlay" class="drop-overlay hidden">
+            <div class="drop-overlay-box" data-i18n="drop.hint">松开以载入地图图片 / GPX / O-SIM JSON</div>
+          </div>
+
           <!-- Legend strip bottom-left -->
           <div id="paceLegend" class="pace-legend">
             <span data-i18n="legend.pace">配速</span>
@@ -263,10 +289,10 @@
               <div class="box-title">
                 <span data-i18n="imp.alignTitle">2. 地图对齐（仅真实 GPX 需要）</span>
               </div>
-              <p class="hint-text" data-i18n="imp.alignTip">拖入 O-SIM 实跑回放 JSON 可免标定零秒直出；真实 GPX 请添加 ≥2 个锚点完成对齐（≥3 点启用仿射变换）。</p>
+              <p class="hint-text" data-i18n="imp.alignTip">O-SIM 实跑回放 JSON 免对齐直出；真实 GPX 导入后直接在左侧地图上拖轨迹平移、拖 A/B 图钉旋转缩放、单击轨迹可加更多图钉（右键删除多余图钉）。</p>
               <div class="anchor-ctrl-row">
-                <input id="inpAnchorId" class="ctrl-input" type="text" value="S" style="width:62px" placeholder="ID" />
-                <button id="btnPickAnchor" class="btn-primary-sm" type="button" data-i18n="imp.pickAnchor">拾取对齐锚点</button>
+                <button id="btnToggleAlign" class="btn-primary-sm" type="button" data-i18n="imp.enterAlign">进入拖拽对齐</button>
+                <button id="btnResetAlign" class="btn-outline-sm" type="button" data-i18n="imp.resetAlign">重置位置</button>
               </div>
               <div id="anchorList" class="mini-list"></div>
               <div id="anchorFitInfo" class="fit-info">--</div>

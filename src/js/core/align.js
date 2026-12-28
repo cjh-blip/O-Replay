@@ -223,3 +223,79 @@ export function snapControlsToTrackDP(controls, track) {
     rmsPx: Math.round(Math.sqrt(sqSum / K) * 100) / 100,
   };
 }
+
+/**
+ * Create two default alignment pins (A = start, B = farthest point from start)
+ * using the same north-up 72%-centered preview transform as applyGpxAlignment.
+ */
+export function createDefaultAlignPins(gpx, imgW, imgH) {
+  if (!gpx || !gpx.enu || gpx.enu.length < 2) return [];
+  const iw = imgW || 2048;
+  const ih = imgH || 2048;
+  let minE = Infinity, maxE = -Infinity, minN = Infinity, maxN = -Infinity;
+  for (const [e, n] of gpx.enu) {
+    if (e < minE) minE = e; if (e > maxE) maxE = e;
+    if (n < minN) minN = n; if (n > maxN) maxN = n;
+  }
+  const spanE = Math.max(10, maxE - minE), spanN = Math.max(10, maxN - minN);
+  const sc = Math.min((iw * 0.72) / spanE, (ih * 0.72) / spanN);
+  const cx = iw / 2, cy = ih / 2, midE = (minE + maxE) / 2, midN = (minN + maxN) / 2;
+  const mapPt = (e, n) => [
+    Math.round((cx + (e - midE) * sc) * 10) / 10,
+    Math.round((cy - (n - midN) * sc) * 10) / 10,
+  ];
+
+  const [e0, n0] = gpx.enu[0];
+  let farIdx = gpx.enu.length - 1;
+  let maxDist = -1;
+  for (let i = 1; i < gpx.enu.length; i++) {
+    const d = Math.hypot(gpx.enu[i][0] - e0, gpx.enu[i][1] - n0);
+    if (d > maxDist) { maxDist = d; farIdx = i; }
+  }
+  const [ef, nf] = gpx.enu[farIdx];
+  const [ax, ay] = mapPt(e0, n0);
+  const [bx, by] = mapPt(ef, nf);
+  return [
+    { map: 'A', id: 'A', x: ax, y: ay, e: e0, n: n0, idx: 0, t: gpx.ts[0] || 0 },
+    { map: 'A', id: 'B', x: bx, y: by, e: ef, n: nf, idx: farIdx, t: gpx.ts[farIdx] || 0 },
+  ];
+}
+
+/**
+ * Translate, rotate, and/or scale all alignment anchors around their centroid.
+ */
+export function transformAnchors(anchors, { dx = 0, dy = 0, rotateDeg = 0, scaleFactor = 1 } = {}) {
+  if (!anchors || !anchors.length) return [];
+  const cx = anchors.reduce((s, a) => s + a.x, 0) / anchors.length;
+  const cy = anchors.reduce((s, a) => s + a.y, 0) / anchors.length;
+  const rad = (rotateDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  return anchors.map(a => {
+    const vx = (a.x - cx) * scaleFactor;
+    const vy = (a.y - cy) * scaleFactor;
+    return {
+      ...a,
+      x: cx + vx * cos - vy * sin + dx,
+      y: cy + vx * sin + vy * cos + dy,
+    };
+  });
+}
+
+/**
+ * Find the nearest track point within maxWorldDist.
+ */
+export function findNearestTrackPoint(track, wx, wy, maxWorldDist) {
+  if (!track || !track.length) return null;
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < track.length; i++) {
+    const p = track[i];
+    const d = Math.hypot(p[0] - wx, p[1] - wy);
+    if (d < bestDist) { bestDist = d; bestIdx = i; }
+  }
+  if (bestIdx >= 0 && bestDist <= maxWorldDist) {
+    return { idx: bestIdx, dist: bestDist, x: track[bestIdx][0], y: track[bestIdx][1] };
+  }
+  return null;
+}

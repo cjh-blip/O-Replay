@@ -1,6 +1,7 @@
 // Map viewport camera controls, canvas drawing, pan/zoom/pick interactions & profile drag-to-seek.
 
 import { state, getPrimaryRunner, getVisibleRunners, getGlobalMaxTime } from '../core/state.js';
+import { transformAnchors, findNearestTrackPoint } from '../core/align.js';
 import { renderSceneOnContext, drawMainMapViewfinder } from '../render/scene-renderer.js';
 import { getCurrentVideoFrameRect } from '../export/video-export.js';
 import { showToast } from './dom-utils.js';
@@ -53,16 +54,45 @@ export function drawMap(mapCanvas, mapCtx, mapImg) {
   mapCtx.scale(dpr, dpr);
   mapCtx.fillStyle = '#e2e8f0';
   mapCtx.fillRect(0, 0, rect.width, rect.height);
-  if (state.imgLoaded) {
+  const hasScene = state.imgLoaded || state.runners.length > 0 || (state.course.controls?.length > 0) || (state.draftControls?.length > 0);
+  if (hasScene) {
     mapCtx.translate(rect.width / 2, rect.height / 2);
     mapCtx.scale(state.zoom, state.zoom);
     mapCtx.translate(-state.camX, -state.camY);
-    mapCtx.drawImage(mapImg, 0, 0, state.course.imgW, state.course.imgH);
+    if (state.imgLoaded) {
+      mapCtx.drawImage(mapImg, 0, 0, state.course.imgW, state.course.imgH);
+    } else {
+      const iw = state.course.imgW || 2048;
+      const ih = state.course.imgH || 2048;
+      mapCtx.fillStyle = '#ffffff';
+      mapCtx.fillRect(0, 0, iw, ih);
+      mapCtx.strokeStyle = '#e2e8f0';
+      mapCtx.lineWidth = Math.max(1, 1 / Math.max(0.08, state.zoom));
+      mapCtx.beginPath();
+      for (let gx = 0; gx <= iw; gx += 128) { mapCtx.moveTo(gx, 0); mapCtx.lineTo(gx, ih); }
+      for (let gy = 0; gy <= ih; gy += 128) { mapCtx.moveTo(0, gy); mapCtx.lineTo(iw, gy); }
+      mapCtx.stroke();
+      mapCtx.strokeStyle = '#cbd5e1';
+      mapCtx.lineWidth = Math.max(2, 2 / Math.max(0.08, state.zoom));
+      mapCtx.strokeRect(0, 0, iw, ih);
+    }
     renderSceneOnContext(mapCtx, state, { globalTime: state.currentTime });
     if (state.activeTab === 'export' && document.getElementById('chkVidFrameBox')?.checked && getVisibleRunners().length) {
       const fr = getCurrentVideoFrameRect(mapCanvas);
       drawMainMapViewfinder(mapCtx, fr, state.zoom, state.lang);
     }
+  } else {
+    mapCtx.fillStyle = '#64748b';
+    mapCtx.font = '600 14px system-ui, "Microsoft YaHei", sans-serif';
+    mapCtx.textAlign = 'center';
+    mapCtx.textBaseline = 'middle';
+    mapCtx.fillText(
+      state.lang === 'en'
+        ? 'Drop map image + GPX / O-SIM JSON here, or use Import on the right'
+        : '拖入比赛底图 + GPX / O-SIM JSON，或点击右侧按钮上传',
+      rect.width / 2,
+      rect.height / 2
+    );
   }
   mapCtx.restore();
 }
@@ -88,7 +118,58 @@ export function setPickMode(m) {
 }
 
 export function bindMapInteractions(mapCanvas, hooks) {
-  let dragging = false, dX = 0, dY = 0, cX0 = 0, cY0 = 0;
+  let dragMode = null; // null | 'map' | 'pin' | 'track'
+  let activePinIdx = -1;
+  let dX = 0, dY = 0, cX0 = 0, cY0 = 0;
+  let wX0 = 0, wY0 = 0;
+  let dragStartAnchors = null;
+  let trackHit = null;
+  let trackDragged = false;
+
+  const hitTestPin = (clientX, clientY) => {
+    const anchors = state.customAnchors || [];
+    if (!anchors.length) return -1;
+    const rect = mapCanvas.getBoundingClientRect();
+    let bestIdx = -1;
+    let bestDist = 20;
+    for (let i = 0; i < anchors.length; i++) {
+      const sx = rect.left + rect.width / 2 + (anchors[i].x - state.camX) * state.zoom;
+      const sy = rect.top + rect.height / 2 + (anchors[i].y - state.camY) * state.zoom;
+      const d = Math.hypot(clientX - sx, clientY - sy);
+      if (d <= bestDist) { bestDist = d; bestIdx = i; }
+    }
+    return bestIdx;
+  };
+
+  const hitTestPrimaryGpxTrack = (clientX, clientY) => {
+    const r = state.runners.find(x => x.source === 'gpx' && x.track?.length);
+    if (!r) return null;
+    const [wx, wy] = screenToWorld(mapCanvas, clientX, clientY);
+    return findNearestTrackPoint(r.track, wx, wy, 15 / Math.max(0.08, state.zoom));
+  };
+
+  const nextPinId = () => {
+    const used = new Set((state.customAnchors || []).map(a => a.id));
+    for (let c = 67; c <= 90; c++) { // C..Z
+      const ch = String.fromCharCode(c);
+      if (!used.has(ch)) return ch;
+    }
+    let n = 1;
+    while (used.has('P' + n)) n++;
+    return 'P' + n;
+  };
+
+  mapCanvas.addEventListener('contextmenu', e => {
+    if (!state.alignMode) return;
+    const hit = hitTestPin(e.clientX, e.clientY);
+    if (hit >= 0 && state.customAnchors.length > 2) {
+      e.preventDefault();
+      const removed = state.customAnchors.splice(hit, 1)[0];
+      state.hoveredPinIdx = -1;
+      hooks.onAlignCommit?.();
+      showToast(state.lang === 'en' ? `Removed pin ${removed.id}` : `已删除图钉 ${removed.id}`);
+    }
+  });
 
   mapCanvas.addEventListener('pointerdown', e => {
     if (state.pickMode === 'anchor') {
@@ -102,14 +183,14 @@ export function bindMapInteractions(mapCanvas, hooks) {
         idx = i;
       }
       const idInp = document.getElementById('inpAnchorId');
-      const id = idInp.value.trim() || String(state.customAnchors.length);
+      const id = idInp?.value.trim() || String(state.customAnchors.length);
       state.customAnchors.push({
         map: document.getElementById('selAnchorMap')?.value || 'A',
         id, x: wx, y: wy,
         e: refGpx.enu[idx][0], n: refGpx.enu[idx][1],
         idx, t: refGpx.ts[idx],
       });
-      idInp.value = id === 'S' ? '1' : (/^\d+$/.test(id) ? String(+id + 1) : '');
+      if (idInp) idInp.value = id === 'S' ? '1' : (/^\d+$/.test(id) ? String(+id + 1) : '');
       setPickMode(null);
       hooks.onAnchorAdded?.(id);
       return;
@@ -122,19 +203,112 @@ export function bindMapInteractions(mapCanvas, hooks) {
       document.getElementById('dpStatus').textContent = `${state.draftControls.length} controls drafted (click Auto-Snap when done)`;
       return;
     }
-    dragging = true; dX = e.clientX; dY = e.clientY; cX0 = state.camX; cY0 = state.camY;
+    if (e.button === 0 && state.alignMode && state.customAnchors.length > 0) {
+      const pinHit = hitTestPin(e.clientX, e.clientY);
+      if (pinHit >= 0) {
+        dragMode = 'pin';
+        activePinIdx = pinHit;
+        mapCanvas.style.cursor = 'grabbing';
+        mapCanvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      const th = hitTestPrimaryGpxTrack(e.clientX, e.clientY);
+      if (th) {
+        dragMode = 'track';
+        trackHit = th;
+        trackDragged = false;
+        dX = e.clientX; dY = e.clientY;
+        const [wx, wy] = screenToWorld(mapCanvas, e.clientX, e.clientY);
+        wX0 = wx; wY0 = wy;
+        dragStartAnchors = state.customAnchors.map(a => ({ ...a }));
+        mapCanvas.style.cursor = 'grabbing';
+        mapCanvas.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    dragMode = 'map'; dX = e.clientX; dY = e.clientY; cX0 = state.camX; cY0 = state.camY;
     state.targetCamX = null; state.targetCamY = null; state.targetZoom = null;
     if (state.viewMode === 'follow') { state.viewMode = 'custom'; document.getElementById('btnViewFollow')?.classList.remove('active'); }
     mapCanvas.setPointerCapture(e.pointerId);
   });
 
   mapCanvas.addEventListener('pointermove', e => {
-    if (!dragging) return;
-    state.camX = cX0 - (e.clientX - dX) / state.zoom;
-    state.camY = cY0 - (e.clientY - dY) / state.zoom;
+    if (dragMode === 'pin' && activePinIdx >= 0 && state.customAnchors[activePinIdx]) {
+      const [wx, wy] = screenToWorld(mapCanvas, e.clientX, e.clientY);
+      state.customAnchors[activePinIdx].x = wx;
+      state.customAnchors[activePinIdx].y = wy;
+      hooks.onAlignDrag?.();
+      return;
+    }
+    if (dragMode === 'track' && dragStartAnchors) {
+      if (!trackDragged && Math.hypot(e.clientX - dX, e.clientY - dY) < 4) return;
+      trackDragged = true;
+      const [wx, wy] = screenToWorld(mapCanvas, e.clientX, e.clientY);
+      state.customAnchors = transformAnchors(dragStartAnchors, { dx: wx - wX0, dy: wy - wY0 });
+      hooks.onAlignDrag?.();
+      return;
+    }
+    if (dragMode === 'map') {
+      state.camX = cX0 - (e.clientX - dX) / state.zoom;
+      state.camY = cY0 - (e.clientY - dY) / state.zoom;
+      return;
+    }
+    if (state.alignMode) {
+      const pinHit = hitTestPin(e.clientX, e.clientY);
+      state.hoveredPinIdx = pinHit;
+      if (pinHit >= 0) {
+        state.hoveredTrack = false;
+        mapCanvas.style.cursor = 'grab';
+      } else {
+        const th = hitTestPrimaryGpxTrack(e.clientX, e.clientY);
+        state.hoveredTrack = !!th;
+        mapCanvas.style.cursor = th ? 'move' : '';
+      }
+    } else if (state.hoveredPinIdx !== -1 || state.hoveredTrack) {
+      state.hoveredPinIdx = -1;
+      state.hoveredTrack = false;
+      mapCanvas.style.cursor = '';
+    }
   });
-  mapCanvas.addEventListener('pointerup', () => { dragging = false; });
-  mapCanvas.addEventListener('pointercancel', () => { dragging = false; });
+
+  const finishDrag = () => {
+    if (dragMode === 'pin') {
+      hooks.onAlignCommit?.();
+    } else if (dragMode === 'track') {
+      if (!trackDragged && trackHit) {
+        const refGpx = state.pendingGpx || state.runners.find(r => r._gpxRaw)?._gpxRaw;
+        if (refGpx && refGpx.enu[trackHit.idx]) {
+          const id = nextPinId();
+          state.customAnchors.push({
+            map: 'A',
+            id,
+            x: trackHit.x,
+            y: trackHit.y,
+            e: refGpx.enu[trackHit.idx][0],
+            n: refGpx.enu[trackHit.idx][1],
+            idx: trackHit.idx,
+            t: refGpx.ts[trackHit.idx] || 0,
+          });
+          hooks.onAlignCommit?.();
+          showToast(
+            state.lang === 'en'
+              ? `Added pin ${id} — drag to fine-tune; right-click to remove`
+              : `已添加图钉 ${id}，拖动它微调；右键图钉可删除`
+          );
+        }
+      } else if (trackDragged) {
+        hooks.onAlignCommit?.();
+      }
+    }
+    dragMode = null;
+    activePinIdx = -1;
+    dragStartAnchors = null;
+    trackHit = null;
+    trackDragged = false;
+    mapCanvas.style.cursor = '';
+  };
+  mapCanvas.addEventListener('pointerup', finishDrag);
+  mapCanvas.addEventListener('pointercancel', finishDrag);
 
   mapCanvas.addEventListener('wheel', e => {
     e.preventDefault();

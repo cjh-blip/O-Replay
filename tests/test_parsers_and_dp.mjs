@@ -12,7 +12,13 @@ import {
   parsePpenOrIofXml,
   detectAndParseJson,
 } from '../src/js/core/parsers.js';
-import { fitTransform, snapControlsToTrackDP } from '../src/js/core/align.js';
+import {
+  fitTransform,
+  snapControlsToTrackDP,
+  createDefaultAlignPins,
+  transformAnchors,
+  findNearestTrackPoint,
+} from '../src/js/core/align.js';
 import { buildRunnerLegs, detectSlowZones, buildPkComparison } from '../src/js/core/metrics.js';
 import { buildLegShotPlan, resolveLegShotAtTime } from '../src/js/core/camera.js';
 import { escapeHtml, sanitizeColor, isSafeImageSrc } from '../src/js/ui/dom-utils.js';
@@ -222,6 +228,35 @@ test('dom-utils sanitizers block XSS payloads and unsafe schemes', () => {
   assert.equal(isSafeImageSrc('javascript:alert(1)'), false);
   assert.equal(isSafeImageSrc('//evil.example/map.png'), false);
   assert.equal(isSafeImageSrc('data:text/html,<script>alert(1)</script>'), false);
+});
+
+// 11. Direct-manipulation GPX alignment helpers
+test('createDefaultAlignPins, transformAnchors & findNearestTrackPoint', () => {
+  const gpx = {
+    enu: [[0, 0], [50, 10], [180, 120], [10, 5]], // start & finish close together; farthest point is idx 2
+    ts: [0, 20, 90, 160],
+  };
+  const pins = createDefaultAlignPins(gpx, 2000, 1600);
+  assert.equal(pins.length, 2);
+  assert.equal(pins[0].id, 'A');
+  assert.equal(pins[0].idx, 0);
+  assert.equal(pins[1].id, 'B');
+  assert.equal(pins[1].idx, 2);
+  assert.ok(Math.hypot(pins[1].x - pins[0].x, pins[1].y - pins[0].y) > 400);
+
+  const moved = transformAnchors(pins, { dx: 40, dy: -25 });
+  assert.ok(Math.abs((moved[0].x - pins[0].x) - 40) < 1e-6);
+  assert.ok(Math.abs((moved[0].y - pins[0].y) + 25) < 1e-6);
+
+  const origLen = Math.hypot(pins[1].x - pins[0].x, pins[1].y - pins[0].y);
+  const scaled = transformAnchors(pins, { rotateDeg: 90, scaleFactor: 1.5 });
+  const newLen = Math.hypot(scaled[1].x - scaled[0].x, scaled[1].y - scaled[0].y);
+  assert.ok(Math.abs(newLen - origLen * 1.5) < 1e-3);
+
+  const trk = [[10, 10, 0], [100, 10, 10], [200, 50, 20]];
+  const hit = findNearestTrackPoint(trk, 98, 13, 10);
+  assert.equal(hit.idx, 1);
+  assert.equal(findNearestTrackPoint(trk, 98, 13, 2), null);
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

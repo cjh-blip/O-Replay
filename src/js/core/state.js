@@ -49,6 +49,10 @@ export const state = {
   activeTab: 'legs',
   isFullscreen: false,
   pickMode: null,       // null | 'anchor' | 'course'
+  alignMode: false,     // true when dragging track/pins directly on map
+  anchorsNeedMapRefit: false,
+  hoveredPinIdx: -1,
+  hoveredTrack: false,
   customAnchors: [],    // [{ map, id, x, y, e, n, idx, t }]
   draftControls: [],    // [{ id, x, y, map }]
   pendingGpx: null,     // parsed GPX object awaiting alignment
