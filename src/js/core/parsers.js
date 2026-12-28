@@ -96,7 +96,7 @@ export function parseGpxXml(xmlText, name = 'GPX') {
     const dt = ts[j1] - ts[j0];
     spd[i] = dt > 0 ? Math.min(8.0, (dist[j1] - dist[j0]) / dt) : 0;
   }
-  return { name, enu, ts, dist, spd, ele, hr, cad };
+  return { name, enu, ts, dist, spd, ele, hr, cad, startTimeMs: firstTimed ? firstTimed.tMs : null };
 }
 
 function inferMapSizeM(obj, knownArea) {

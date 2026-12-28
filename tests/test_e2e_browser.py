@@ -163,10 +163,12 @@ window.addEventListener('load', () => {
       // Test blank -> GPX without map -> map load auto-refit -> nudge transform -> Done -> Reset
       const synthGpx = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1"><trk><name>TestRun</name><trkseg>
-  <trkpt lat="22.5000" lon="113.9000"><time>2026-12-28T01:00:00Z</time></trkpt>
-  <trkpt lat="22.5020" lon="113.9015"><time>2026-12-28T01:02:00Z</time></trkpt>
-  <trkpt lat="22.5045" lon="113.9040"><time>2026-12-28T01:05:00Z</time></trkpt>
-  <trkpt lat="22.5005" lon="113.9005"><time>2026-12-28T01:08:00Z</time></trkpt>
+  <trkpt lat="22.5000" lon="113.9000"><time>2026-12-28T01:29:40Z</time></trkpt>
+  <trkpt lat="22.5010" lon="113.9005"><time>2026-12-28T01:30:00Z</time></trkpt>
+  <trkpt lat="22.5020" lon="113.9015"><time>2026-12-28T01:32:00Z</time></trkpt>
+  <trkpt lat="22.5045" lon="113.9040"><time>2026-12-28T01:35:00Z</time></trkpt>
+  <trkpt lat="22.5005" lon="113.9005"><time>2026-12-28T01:38:00Z</time></trkpt>
+  <trkpt lat="22.5000" lon="113.9001"><time>2026-12-28T01:39:00Z</time></trkpt>
 </trkseg></trk></gpx>`;
       api.resetToBlank();
       const blankTagCleared = document.getElementById('inpRunnerTag')?.value === '';
@@ -216,6 +218,28 @@ window.addEventListener('load', () => {
       document.getElementById('btnAlignDone').click();
       const doneOk = api.state.alignMode === false && document.getElementById('alignToolbar').classList.contains('hidden');
 
+      // Test split receipt OCR parse -> clock offset sync -> one-click 0px split-locked alignment + trim
+      const recStartDate = new Date('2026-12-28T01:30:00Z');
+      const hh = String(recStartDate.getHours()).padStart(2, '0');
+      const mm = String(recStartDate.getMinutes()).padStart(2, '0');
+      const ss = String(recStartDate.getSeconds()).padStart(2, '0');
+      const recText = `START ${hh}:${mm}:${ss}\nS 00:00\n1 (31) 02:00\n2 (32) 05:00\nF 08:00`;
+      api.parseAndLoadReceipt(recText, 'auto');
+      api.state.draftControls = [
+        { id: 'S', x: 200, y: 1000 },
+        { id: '1', x: 600, y: 700 },
+        { id: '2', x: 1100, y: 300 },
+        { id: 'F', x: 1400, y: 800 },
+      ];
+      const recLocked = api.applyReceiptAlignment();
+      const recP = api.state.runners[0];
+      const receiptAlignOk =
+        recLocked === true &&
+        api.state.receiptTimeOffset === 20 &&
+        recP.legs.length === 3 &&
+        recP.track[0][2] === 0 &&
+        Math.abs(recP.track[recP.track.length - 1][2] - 480) < 1;
+
       // Restore Qingshiling demo & test Follow zoom + live Camera v2.1 modes
       await api.loadQingshilingDemo();
       await new Promise(res => setTimeout(res, 600));
@@ -249,6 +273,7 @@ window.addEventListener('load', () => {
         nudgeOk,
         grabModeOk,
         doneOk,
+        receiptAlignOk,
         followZoomOk,
         legFixedOk,
         legApproachOk,
@@ -363,6 +388,7 @@ window.addEventListener('load', () => {
         assert rep['nudgeOk'], f'nudgeGpxAlignment failed: {rep}'
         assert rep['grabModeOk'], f'grabMode toggle failed: {rep}'
         assert rep['doneOk'], f'btnAlignDone exit failed: {rep}'
+        assert rep['receiptAlignOk'], f'receipt alignment workflow failed: {rep}'
         assert rep['followZoomOk'], f'follow mode zoom failed: {rep}'
         assert rep['legFixedOk'] and rep['legApproachOk'], f'live tripod camera modes failed: {rep}'
         print('PASS  web E2E report:', rep)

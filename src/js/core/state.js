@@ -37,7 +37,8 @@ export const state = {
   showRunnerTag: true,
   selectedLegIdx: null,
   sortBy: 'order',
-  lineWidth: 5,
+  lineWidth: 4.2,
+  trackOpacity: 0.85,
   arrowScale: 1.0,
   overprintScale: 1.0,
   camX: 1024,
@@ -58,6 +59,10 @@ export const state = {
   customAnchors: [],    // [{ map, id, x, y, e, n, idx, t }]
   draftControls: [],    // [{ id, x, y, map }]
   pendingGpx: null,     // parsed GPX object awaiting alignment
+  receiptRows: [],      // [{ id, code, kind, cumSec, legSec, anomaly }]
+  receiptStartClock: '',
+  receiptTimeOffset: 0,
+  receiptTrimToRace: true,
   mapSrc: '',
   imgLoaded: false,
   videoExportActive: false,

@@ -541,6 +541,41 @@ html, body {
 #btnToggleAlign.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 #btnToggleAlign:disabled, #btnResetAlign:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* Receipt OCR & clock-offset sync */
+.key-box {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 6px; border-radius: 7px;
+  background: #f8fafc; border: 1px dashed var(--border);
+}
+.receipt-textarea {
+  width: 100%; resize: vertical; min-height: 76px;
+  padding: 6px 8px; border-radius: 7px;
+  border: 1px solid var(--border); background: #fff;
+  font-size: 11px; line-height: 1.45; color: #0f172a;
+}
+.receipt-table-wrap { max-height: 180px; overflow: auto; border-radius: 6px; }
+.receipt-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.receipt-table th, .receipt-table td { padding: 3px 5px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+.receipt-table th { background: #f1f5f9; font-weight: 700; position: sticky; top: 0; }
+.receipt-row-warn { background: #fef3c7; }
+.receipt-time-inp {
+  width: 64px; padding: 1px 4px; border: 1px solid var(--border); border-radius: 4px; font-size: 11px;
+}
+.receipt-del-btn {
+  border: 0; background: transparent; color: #94a3b8; cursor: pointer; font-size: 11px; padding: 0 3px;
+}
+.receipt-del-btn:hover { color: #dc2626; }
+.clock-sync-box {
+  display: flex; flex-direction: column; gap: 6px;
+  padding-top: 6px; border-top: 1px dashed var(--border);
+}
+.offset-row { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+.btn-nudge {
+  padding: 3px 6px; border-radius: 5px; border: 1px solid var(--border);
+  background: #f8fafc; color: #0f172a; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.btn-nudge:hover { background: #e2e8f0; }
+
 /* Mobile */
 @media (max-width: 960px) {
   html, body { overflow: auto; }

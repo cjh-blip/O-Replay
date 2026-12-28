@@ -7,7 +7,12 @@ import {
   parseGpxXml, parsePpenOrIofXml, detectAndParseJson, parseOsimCourseJson,
 } from '../core/parsers.js';
 import { applyGpxAlignment, snapControlsToTrackDP, createDefaultAlignPins, transformAnchors } from '../core/align.js';
+import {
+  parseReceiptText, computeClockOffsetSec, estimateOffsetFromCourse,
+  buildSplitLockedAnchors, formatClockHms, formatSecSmart, parseClockTimeSec,
+} from '../core/splits-receipt.js';
 import { computeTrackStats, buildRunnerLegs, detectSlowZones } from '../core/metrics.js';
+import { escapeHtml } from './dom-utils.js';
 import { refreshAllViews, switchTab } from './panels.js';
 import { applyViewPreset, setPickMode } from './viewport.js';
 
@@ -22,6 +27,265 @@ function setOverprintVisible(flag) {
   state.showOverprint = !!flag;
   const chk = document.getElementById('chkOverprint');
   if (chk) chk.checked = !!flag;
+}
+
+function setLayerCheck(id, stateKey, flag) {
+  state[stateKey] = !!flag;
+  const chk = document.getElementById(id);
+  if (chk) chk.checked = !!flag;
+}
+
+export function updateGpxClockInfo() {
+  const el = document.getElementById('gpxClockInfo');
+  if (!el) return;
+  const p = getPrimaryRunner();
+  const ms = p?._gpxRaw?.startTimeMs;
+  if (Number.isFinite(ms)) {
+    el.textContent = state.lang === 'en'
+      ? `GPX start clock: ${formatClockHms(ms)}`
+      : `GPX 首点时刻：${formatClockHms(ms)}`;
+  } else {
+    el.textContent = state.lang === 'en'
+      ? 'GPX start clock: --'
+      : 'GPX 首点时刻：无绝对时间';
+  }
+}
+
+export function renderReceiptTable() {
+  const wrap = document.getElementById('receiptTableWrap');
+  if (!wrap) return;
+  const rows = state.receiptRows || [];
+  if (!rows.length) { wrap.innerHTML = ''; return; }
+  const isEn = state.lang === 'en';
+  wrap.innerHTML = `
+    <table class="receipt-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>${isEn ? 'Code' : '点号'}</th>
+          <th>${isEn ? 'Cum' : '累计'}</th>
+          <th>${isEn ? 'Leg' : '单段'}</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rows.map((r, i) => `
+          <tr class="${r.anomaly ? 'receipt-row-warn' : ''}">
+            <td class="mono">${escapeHtml(r.id)}</td>
+            <td class="mono">${escapeHtml(r.code || r.id)}</td>
+            <td><input class="receipt-time-inp mono" data-rec-idx="${i}" value="${escapeHtml(formatSecSmart(r.cumSec))}" /></td>
+            <td class="mono">${i === 0 ? '--' : escapeHtml(formatSecSmart(r.legSec))}</td>
+            <td>${(i > 0 && i < rows.length - 1) ? `<button type="button" class="receipt-del-btn" data-rec-del="${i}">✕</button>` : ''}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    </table>
+  `;
+  wrap.querySelectorAll('[data-rec-idx]').forEach(inp => {
+    inp.addEventListener('change', e => {
+      const idx = parseInt(e.target.dataset.recIdx, 10);
+      const sec = parseClockTimeSec(e.target.value);
+      if (sec === null || !state.receiptRows[idx]) return;
+      state.receiptRows[idx].cumSec = sec;
+      for (let k = 1; k < state.receiptRows.length; k++) {
+        state.receiptRows[k].legSec = state.receiptRows[k].cumSec - state.receiptRows[k - 1].cumSec;
+        state.receiptRows[k].anomaly = state.receiptRows[k].legSec <= 0 || state.receiptRows[k].legSec > 7200;
+      }
+      renderReceiptTable();
+    });
+  });
+  wrap.querySelectorAll('[data-rec-del]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const idx = parseInt(e.target.dataset.recDel, 10);
+      if (idx > 0 && idx < state.receiptRows.length - 1) {
+        state.receiptRows.splice(idx, 1);
+        for (let k = 1; k < state.receiptRows.length - 1; k++) {
+          state.receiptRows[k].id = String(k);
+        }
+        for (let k = 1; k < state.receiptRows.length; k++) {
+          state.receiptRows[k].legSec = state.receiptRows[k].cumSec - state.receiptRows[k - 1].cumSec;
+          state.receiptRows[k].anomaly = state.receiptRows[k].legSec <= 0 || state.receiptRows[k].legSec > 7200;
+        }
+        renderReceiptTable();
+      }
+    });
+  });
+}
+
+export function syncReceiptClockOffset() {
+  const p = getPrimaryRunner();
+  const clockInp = document.getElementById('inpStartClock');
+  const startClockStr = (clockInp?.value || state.receiptStartClock || '').trim();
+  state.receiptStartClock = startClockStr;
+  const res = computeClockOffsetSec(p?._gpxRaw?.startTimeMs, startClockStr);
+  if (!res.ok) {
+    setStatus(
+      'receiptStatus',
+      state.lang === 'en'
+        ? `Clock sync skipped (${res.reason === 'missing_gpx_time' ? 'GPX has no absolute time' : 'invalid HH:MM:SS'})`
+        : `无法按钟表算偏移（${res.reason === 'missing_gpx_time' ? 'GPX 无绝对时间戳，请用「自动反推」' : '起跑时刻格式需为 HH:MM:SS'}）`
+    );
+    return res;
+  }
+  state.receiptTimeOffset = res.offsetSec;
+  const offInp = document.getElementById('inpTimeOffset');
+  if (offInp) offInp.value = String(res.offsetSec);
+  setStatus(
+    'receiptStatus',
+    state.lang === 'en'
+      ? `Synced start clock ${startClockStr} vs GPX ${res.gpxStartClockStr} → Δt = ${res.offsetSec >= 0 ? '+' : ''}${res.offsetSec}s`
+      : `已按起跑时刻 ${startClockStr} 与 GPX 首点 ${res.gpxStartClockStr} 算出偏移 Δt = ${res.offsetSec >= 0 ? '+' : ''}${res.offsetSec}s`
+  );
+  return res;
+}
+
+export function parseAndLoadReceipt(rawText, mode = 'auto') {
+  const parsed = parseReceiptText(rawText, mode);
+  state.receiptRows = parsed.rows;
+  if (parsed.startClockStr) {
+    state.receiptStartClock = parsed.startClockStr;
+    const inp = document.getElementById('inpStartClock');
+    if (inp) inp.value = parsed.startClockStr;
+  }
+  renderReceiptTable();
+  if (!parsed.rows.length) {
+    setStatus('receiptStatus', state.lang === 'en' ? 'No valid split times detected.' : '未识别到有效打卡时间，请检查文本格式。');
+    return parsed;
+  }
+  let msg = state.lang === 'en'
+    ? `Parsed ${parsed.rows.length} points (${parsed.detectedMode})`
+    : `已解析 ${parsed.rows.length} 个点标（含起点/终点，识别为 ${parsed.detectedMode}）`;
+  if (parsed.warnings.length) {
+    msg += state.lang === 'en' ? ` · ${parsed.warnings.length} anomalies highlighted` : ` · ${parsed.warnings.length} 行异常已标黄`;
+  }
+  setStatus('receiptStatus', msg);
+  const p = getPrimaryRunner();
+  if (parsed.startClockStr && Number.isFinite(p?._gpxRaw?.startTimeMs)) {
+    syncReceiptClockOffset();
+  }
+  return parsed;
+}
+
+export function autoEstimateReceiptOffset() {
+  const p = getPrimaryRunner();
+  const srcCtrls = state.draftControls.length >= 2 ? state.draftControls : state.course.controls;
+  if (!p?._gpxRaw) {
+    setStatus('receiptStatus', state.lang === 'en' ? 'Import GPX first.' : '请先导入 GPX 轨迹。');
+    return null;
+  }
+  if (!state.receiptRows.length || srcCtrls.length !== state.receiptRows.length) {
+    setStatus(
+      'receiptStatus',
+      state.lang === 'en'
+        ? `Need matching control count (${srcCtrls.length}) and receipt rows (${state.receiptRows.length}).`
+        : `地图点标数（${srcCtrls.length}）与成绩条行数（${state.receiptRows.length}）需一致后再反推偏移。`
+    );
+    return null;
+  }
+  try {
+    const est = estimateOffsetFromCourse(p._gpxRaw, state.customAnchors, srcCtrls, state.receiptRows, state.course.imgW, state.course.imgH);
+    state.receiptTimeOffset = est.offsetSec;
+    const offInp = document.getElementById('inpTimeOffset');
+    if (offInp) offInp.value = String(est.offsetSec);
+    setStatus(
+      'receiptStatus',
+      state.lang === 'en'
+        ? `Auto offset Δt = ${est.offsetSec >= 0 ? '+' : ''}${est.offsetSec}s (mean err ${est.meanErrPx} px)`
+        : `已自动反推偏移 Δt = ${est.offsetSec >= 0 ? '+' : ''}${est.offsetSec}s（平均误差 ${est.meanErrPx} px）`
+    );
+    return est;
+  } catch (err) {
+    setStatus('receiptStatus', String(err.message || err));
+    return null;
+  }
+}
+
+export function applyReceiptAlignment() {
+  const p = getPrimaryRunner();
+  if (!p?._gpxRaw) {
+    setStatus('receiptStatus', state.lang === 'en' ? 'Import a GPX track first.' : '请先导入 GPX 轨迹。');
+    return false;
+  }
+  const srcCtrls = state.draftControls.length >= 2 ? state.draftControls : state.course.controls;
+  if (state.receiptRows.length < 2) {
+    setStatus('receiptStatus', state.lang === 'en' ? 'Parse a split receipt (>=2 rows) first.' : '请先解析成绩条（至少包含起点和终点）。');
+    return false;
+  }
+  if (!srcCtrls || srcCtrls.length !== state.receiptRows.length) {
+    setStatus(
+      'receiptStatus',
+      state.lang === 'en'
+        ? `Control count (${srcCtrls?.length || 0}) must match receipt rows (${state.receiptRows.length}). Tap controls on map first.`
+        : `地图点标数（${srcCtrls?.length || 0}）与成绩条行数（${state.receiptRows.length}）不一致，请先按顺序点齐 S→1→…→F。`
+    );
+    return false;
+  }
+  const offInp = document.getElementById('inpTimeOffset');
+  if (offInp) state.receiptTimeOffset = Number(offInp.value) || 0;
+  const trimChk = document.getElementById('chkTrimToRace');
+  state.receiptTrimToRace = trimChk ? trimChk.checked : state.receiptTrimToRace;
+
+  try {
+    const gpx = p._gpxRaw;
+    const locked = buildSplitLockedAnchors(gpx, srcCtrls, state.receiptRows, state.receiptTimeOffset);
+    state.customAnchors = locked.anchors;
+    const aligned = applyGpxAlignment(gpx, state.customAnchors, state.course.imgW, state.course.imgH, false);
+    state.course.scalePxPerM = aligned.scalePxPerM;
+
+    let finalTrack = aligned.track;
+    let finalControls = locked.matchedControls;
+
+    if (state.receiptTrimToRace && locked.endIdx > locked.startIdx) {
+      const sI = locked.startIdx;
+      const eI = locked.endIdx;
+      const t0 = finalTrack[sI][2];
+      const d0 = finalTrack[sI][3];
+      finalTrack = finalTrack.slice(sI, eI + 1).map(pt => [
+        pt[0], pt[1],
+        Math.round((pt[2] - t0) * 10) / 10,
+        Math.round((pt[3] - d0) * 10) / 10,
+        pt[4], pt[5], pt[6], pt[7], pt[8],
+      ]);
+      finalControls = finalControls.map((c, k) => ({
+        ...c,
+        idx: Math.max(0, Math.min(finalTrack.length - 1, c.idx - sI)),
+        t: state.receiptRows[k].cumSec,
+      }));
+    }
+
+    p.track = finalTrack;
+    p.controls = finalControls;
+    p.legs = buildRunnerLegs(finalTrack, finalControls, aligned.scalePxPerM);
+    p.slowZones = detectSlowZones(finalTrack, aligned.scalePxPerM);
+    p.meta = computeTrackStats(finalTrack);
+    state.course.controls = finalControls.map(c => ({ ...c }));
+    state.draftControls = [];
+    state.alignMode = false;
+    state.currentTime = 0;
+    state.playing = false;
+    setPickMode(null);
+    if (p.source === 'gpx' && state.imgLoaded) setOverprintVisible(false);
+    updateAlignUi();
+    const fitEl = document.getElementById('anchorFitInfo');
+    if (fitEl) {
+      fitEl.textContent = state.lang === 'en'
+        ? `split-locked · ${finalControls.length} pins · 0.0 px`
+        : `成绩条全点钉死 · ${finalControls.length} 点 · 0.0 px`;
+    }
+    let msg = state.lang === 'en'
+      ? `Locked ${finalControls.length} controls → ${p.legs.length} official legs (0.0 px at pins, Δt=${state.receiptTimeOffset}s)`
+      : `已按成绩条钉死 ${finalControls.length} 点 → ${p.legs.length} 个官方分段（钉点 0.0 px，Δt=${state.receiptTimeOffset}s）`;
+    if (locked.outOfRangeCount > 0) {
+      msg += state.lang === 'en' ? ` · ${locked.outOfRangeCount} out of GPX range` : ` · ${locked.outOfRangeCount} 点超出 GPX 时间范围，请检查 Δt`;
+    }
+    setStatus('receiptStatus', msg);
+    showToast(state.lang === 'en' ? 'Aligned by official splits!' : '已按官方成绩条一键钉齐！');
+    refreshAllViews();
+    return true;
+  } catch (err) {
+    setStatus('receiptStatus', String(err.message || err));
+    return false;
+  }
 }
 
 export function setAlignSubMode(subMode) {
@@ -151,10 +415,27 @@ export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   if (ovInp) ovInp.value = '1';
   const ovVal = document.getElementById('valOverprintSz');
   if (ovVal) ovVal.textContent = '1.00×';
+  state.receiptRows = [];
+  state.receiptStartClock = '';
+  state.receiptTimeOffset = 0;
+  const recTxt = document.getElementById('txtReceiptInput');
+  if (recTxt) recTxt.value = '';
+  const clkInp = document.getElementById('inpStartClock');
+  if (clkInp) clkInp.value = '';
+  const offInp = document.getElementById('inpTimeOffset');
+  if (offInp) offInp.value = '0';
+  const recTbl = document.getElementById('receiptTableWrap');
+  if (recTbl) recTbl.innerHTML = '';
+  const recStat = document.getElementById('receiptStatus');
+  if (recStat) recStat.textContent = '';
+  updateGpxClockInfo();
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;
   setOverprintVisible(true);
+  setLayerCheck('chkRunnerTag', 'showRunnerTag', true);
+  setLayerCheck('chkSplitLabels', 'showSplitLabels', true);
+  updateGpxClockInfo();
   document.getElementById('selectedLegBadge')?.classList.add('hidden');
   const ppBtn = document.getElementById('btnPlayPause');
   if (ppBtn) ppBtn.innerHTML = `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
@@ -333,7 +614,14 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
         };
         state.runners.push(runnerObj);
         state.pendingGpx = gpx;
-        if (state.runners.length === 1) state.primaryRunnerIdx = 0;
+        if (state.runners.length === 1) {
+          state.primaryRunnerIdx = 0;
+          setLayerCheck('chkRunnerTag', 'showRunnerTag', false);
+          setLayerCheck('chkSplitLabels', 'showSplitLabels', false);
+        } else {
+          setLayerCheck('chkRunnerTag', 'showRunnerTag', true);
+        }
+        updateGpxClockInfo();
         if (!state.imgLoaded) {
           state.anchorsNeedMapRefit = true;
           state.alignMode = false;
@@ -424,6 +712,20 @@ export function resetToBlank() {
   if (ovInp) ovInp.value = '1';
   const ovVal = document.getElementById('valOverprintSz');
   if (ovVal) ovVal.textContent = '1.00×';
+  state.receiptRows = [];
+  state.receiptStartClock = '';
+  state.receiptTimeOffset = 0;
+  const recTxt = document.getElementById('txtReceiptInput');
+  if (recTxt) recTxt.value = '';
+  const clkInp = document.getElementById('inpStartClock');
+  if (clkInp) clkInp.value = '';
+  const offInp = document.getElementById('inpTimeOffset');
+  if (offInp) offInp.value = '0';
+  const recTbl = document.getElementById('receiptTableWrap');
+  if (recTbl) recTbl.innerHTML = '';
+  const recStat = document.getElementById('receiptStatus');
+  if (recStat) recStat.textContent = '';
+  updateGpxClockInfo();
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;

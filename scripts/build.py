@@ -15,9 +15,11 @@ WEB = os.path.join(DIST, 'web')
 JS_ORDER = [
     'ui/i18n.js',
     'ui/dom-utils.js',
+    'ui/receipt-ocr.js',
     'core/state.js',
     'core/parsers.js',
     'core/align.js',
+    'core/splits-receipt.js',
     'core/metrics.js',
     'core/camera.js',
     'render/scene-renderer.js',

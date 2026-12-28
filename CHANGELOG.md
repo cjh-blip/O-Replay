@@ -2,6 +2,21 @@
 
 版本口径：`MAJOR`（大版本大功能）· `MINOR`（小版本小功能）· `PATCH`（第三位修 bug / debug）。
 
+## v1.2.0 — 2026-12-28
+
+**终点成绩条识图（OCR）、多口径 GPS 时间偏移统一与一键全点钉死**：
+- **纯前端成绩条解析与双引擎 OCR**（`src/js/core/splits-receipt.js`、`src/js/ui/receipt-ocr.js`）：
+  - 支持 SI / 华瑞 / 乐嘉 / 东方道尔热敏成绩条常见格式：双列 `(累计, 单段)` / `(单段, 累计)`、单列累计/单段、绝对钟表时刻列、以及常见 OCR 字符误读（`O→0`、`l/I→1`、中文冒号与小数点）；
+  - 提供免费零 Key 本地识图（Canvas 热敏对比度增强 + 动态加载 `Tesseract.js`）、可选自填 Key 的 Gemini 视觉识图（Key 仅存本地 `localStorage`，经请求头 `x-goog-api-key` 发送）与可编辑校对表（异常非单调行标黄提示）。
+- **个人手表 / 官方赛事 GPS 时间口径统一**（`src/js/core/splits-receipt.js`、`src/js/core/parsers.js`、`src/js/ui/importers.js`）：
+  - 保留 GPX 首点绝对时间戳 `startTimeMs`，按 $t_{\text{GPX}} = t_{\text{成绩条}} + \Delta t$ 自动计算起跑偏移（支持跨午夜）；
+  - 无绝对钟表时支持结合地图点标 coarse-to-fine 自动反推 $\Delta t$，并支持 `-10s / -1s / +1s / +10s` 微调与自动裁剪起跑前/终点后多余轨迹（非破坏性，保留原始 `_gpxRaw`）。
+- **一键「按成绩条钉齐轨迹（全点 0px）」**（`src/js/ui/importers.js`）：
+  - 把 `S → 1 → … → F` 全部点标与精准打卡时刻一次性转为 QuickRoute 分段图钉，对齐与官方精准分段一步到位。
+- **地图通透度与单人视觉减负**（`src/js/core/state.js`、`src/js/render/scene-renderer.js`、`src/js/ui/importers.js`）：
+  - 默认线宽调整为 `4.2px`、白边减薄并新增「轨迹透明度」滑块（默认 `85%`），等高线与小径清晰透出；
+  - 导入单条真实 GPX 时默认隐藏巨型姓名牌与满屏黑底打卡气泡（多人 PK 自动开启姓名牌，均可随时勾选恢复）。
+
 ## v1.1.0 — 2026-12-28
 
 **QuickRoute 风格分段弹性对齐、实时播放三脚架运镜与真实比赛图防双圈升级**（`v1.0.0..HEAD`，12 个源码与测试文件）：

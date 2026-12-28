@@ -30,7 +30,12 @@ import {
   loadBundle, loadQingshilingDemo, realignAllGpxRunners,
   importMapFile, importTrackFiles, importCourseFile, resetToBlank, runDpSnapOnRunners,
   setAlignMode, setAlignSubMode, resetGpxAlignment, nudgeGpxAlignment, updateAlignUi, handleDroppedFiles,
+  parseAndLoadReceipt, syncReceiptClockOffset, autoEstimateReceiptOffset, applyReceiptAlignment,
+  renderReceiptTable, updateGpxClockInfo,
 } from './ui/importers.js';
+import {
+  preprocessReceiptImage, runLocalTesseractOcr, runGeminiVisionOcr,
+} from './ui/receipt-ocr.js';
 
 const mapCanvas = document.getElementById('mapCanvas');
 const mapCtx = mapCanvas.getContext('2d');
@@ -195,6 +200,8 @@ function bindEvents() {
     state.lang = state.lang === 'zh' ? 'en' : 'zh';
     applyI18n(state.lang);
     updateAlignUi();
+    updateGpxClockInfo();
+    renderReceiptTable();
     refreshAllViews();
   });
   document.querySelectorAll('.dock-tab').forEach(btn => {
@@ -336,10 +343,94 @@ function bindEvents() {
   });
   document.getElementById('btnRunDpSnap').addEventListener('click', () => runDpSnapOnRunners());
 
+  // Receipt OCR & clock-offset sync
+  let pendingOcrMode = 'local';
+  const savedKey = localStorage.getItem('oreplay_gemini_key') || '';
+  const savedMdl = localStorage.getItem('oreplay_gemini_model') || 'gemini-2.5-flash';
+  if (document.getElementById('inpGeminiKey')) document.getElementById('inpGeminiKey').value = savedKey;
+  if (document.getElementById('inpGeminiModel')) document.getElementById('inpGeminiModel').value = savedMdl;
+
+  document.getElementById('btnToggleGeminiKey')?.addEventListener('click', () => {
+    document.getElementById('geminiKeyBox')?.classList.toggle('hidden');
+  });
+  document.getElementById('btnSaveGeminiKey')?.addEventListener('click', () => {
+    const k = document.getElementById('inpGeminiKey')?.value.trim() || '';
+    const m = document.getElementById('inpGeminiModel')?.value.trim() || 'gemini-2.5-flash';
+    localStorage.setItem('oreplay_gemini_key', k);
+    localStorage.setItem('oreplay_gemini_model', m);
+    document.getElementById('geminiKeyBox')?.classList.add('hidden');
+    showToast(state.lang === 'en' ? 'Gemini key saved locally' : '已保存到本地浏览器');
+  });
+  document.getElementById('btnClearGeminiKey')?.addEventListener('click', () => {
+    localStorage.removeItem('oreplay_gemini_key');
+    if (document.getElementById('inpGeminiKey')) document.getElementById('inpGeminiKey').value = '';
+    showToast(state.lang === 'en' ? 'Key cleared' : '已清除本地 Key');
+  });
+  document.getElementById('btnOcrLocal')?.addEventListener('click', () => {
+    pendingOcrMode = 'local';
+    document.getElementById('fileReceiptInput')?.click();
+  });
+  document.getElementById('btnOcrGemini')?.addEventListener('click', () => {
+    const k = document.getElementById('inpGeminiKey')?.value.trim() || localStorage.getItem('oreplay_gemini_key') || '';
+    if (!k) {
+      document.getElementById('geminiKeyBox')?.classList.remove('hidden');
+      showToast(state.lang === 'en' ? 'Enter Gemini API key first' : '请先填写 Gemini API Key（或使用免费本地识图）');
+      return;
+    }
+    pendingOcrMode = 'gemini';
+    document.getElementById('fileReceiptInput')?.click();
+  });
+  document.getElementById('fileReceiptInput')?.addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setStatus('receiptStatus', state.lang === 'en' ? 'Preprocessing receipt image...' : '正在增强热敏纸对比度...');
+      const prep = await preprocessReceiptImage(file);
+      let txt = '';
+      if (pendingOcrMode === 'gemini') {
+        const key = document.getElementById('inpGeminiKey')?.value.trim() || localStorage.getItem('oreplay_gemini_key') || '';
+        const mdl = document.getElementById('inpGeminiModel')?.value.trim() || localStorage.getItem('oreplay_gemini_model') || 'gemini-2.5-flash';
+        setStatus('receiptStatus', state.lang === 'en' ? 'Running Gemini Vision OCR...' : '正在调用 Gemini 视觉识图...');
+        txt = await runGeminiVisionOcr(prep.rawBase64, prep.mimeType, key, mdl);
+      } else {
+        txt = await runLocalTesseractOcr(prep.processedDataUrl, msg => setStatus('receiptStatus', `OCR: ${msg}`));
+      }
+      const ta = document.getElementById('txtReceiptInput');
+      if (ta) ta.value = txt;
+      parseAndLoadReceipt(txt, document.getElementById('selReceiptMode')?.value || 'auto');
+    } catch (err) {
+      setStatus('receiptStatus', String(err.message || err));
+    }
+  });
+  document.getElementById('btnParseReceipt')?.addEventListener('click', () => {
+    const txt = document.getElementById('txtReceiptInput')?.value || '';
+    parseAndLoadReceipt(txt, document.getElementById('selReceiptMode')?.value || 'auto');
+  });
+  document.getElementById('btnSyncClockOffset')?.addEventListener('click', () => syncReceiptClockOffset());
+  document.getElementById('btnAutoOffset')?.addEventListener('click', () => autoEstimateReceiptOffset());
+  const nudgeOff = delta => {
+    const inp = document.getElementById('inpTimeOffset');
+    const next = (Number(inp?.value) || 0) + delta;
+    state.receiptTimeOffset = next;
+    if (inp) inp.value = String(next);
+  };
+  document.getElementById('inpTimeOffset')?.addEventListener('input', e => { state.receiptTimeOffset = Number(e.target.value) || 0; });
+  document.getElementById('btnOffM10')?.addEventListener('click', () => nudgeOff(-10));
+  document.getElementById('btnOffM1')?.addEventListener('click', () => nudgeOff(-1));
+  document.getElementById('btnOffP1')?.addEventListener('click', () => nudgeOff(1));
+  document.getElementById('btnOffP10')?.addEventListener('click', () => nudgeOff(10));
+  document.getElementById('chkTrimToRace')?.addEventListener('change', e => { state.receiptTrimToRace = e.target.checked; });
+  document.getElementById('btnApplyReceiptAlign')?.addEventListener('click', () => applyReceiptAlignment());
+
   // Display tuning
   document.getElementById('rngLineW').addEventListener('input', e => {
     state.lineWidth = Number(e.target.value);
     document.getElementById('valLineW').textContent = `${state.lineWidth.toFixed(1)} px`;
+  });
+  document.getElementById('rngTrackOpacity')?.addEventListener('input', e => {
+    state.trackOpacity = Number(e.target.value);
+    document.getElementById('valTrackOpacity').textContent = `${Math.round(state.trackOpacity * 100)}%`;
   });
   document.getElementById('rngArrowSz').addEventListener('input', e => {
     state.arrowScale = Number(e.target.value);
@@ -484,6 +575,10 @@ window.__OREPLAY__ = {
   nudgeGpxAlignment: opts => nudgeGpxAlignment(opts),
   zoomViewportBy: (factor, cx, cy) => zoomViewportBy(mapCanvas, factor, cx, cy),
   applyViewPreset: (mode, instant) => applyViewPreset(mapCanvas, mode, instant),
+  parseAndLoadReceipt: (txt, mode) => parseAndLoadReceipt(txt, mode),
+  syncReceiptClockOffset: () => syncReceiptClockOffset(),
+  autoEstimateReceiptOffset: () => autoEstimateReceiptOffset(),
+  applyReceiptAlignment: () => applyReceiptAlignment(),
 };
 
 // Boot

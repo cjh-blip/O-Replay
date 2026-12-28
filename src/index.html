@@ -307,7 +307,61 @@
 
             <div class="box-section">
               <div class="box-title">
-                <span data-i18n="imp.dpTitle">3. 快速点图自动吸点分段</span>
+                <span data-i18n="rec.title">3. 成绩条识图 & 时间口径统一（推荐）</span>
+              </div>
+              <p class="hint-text" data-i18n="rec.tip">支持 SI / 华瑞 / 乐嘉 / 东方道尔热敏成绩条。输入或识别后自动对齐手表/官方 GPS 起跑偏移 Δt，并按所有检查点一键 0px 钉死。</p>
+              <input id="fileReceiptInput" type="file" accept="image/*" hidden />
+              <div class="anchor-ctrl-row">
+                <button id="btnOcrLocal" class="btn-primary-sm" type="button" data-i18n="rec.ocrLocal">📷 本地识图</button>
+                <button id="btnOcrGemini" class="btn-accent-sm" type="button" data-i18n="rec.ocrGemini">✨ AI 识图</button>
+                <button id="btnToggleGeminiKey" class="btn-outline-sm" type="button" data-i18n="rec.keyBtn">Key</button>
+              </div>
+              <div id="geminiKeyBox" class="key-box hidden">
+                <input id="inpGeminiKey" class="ctrl-input" type="password" placeholder="Gemini API Key (saved locally)" />
+                <input id="inpGeminiModel" class="ctrl-input" type="text" value="gemini-2.5-flash" placeholder="model" />
+                <div class="anchor-ctrl-row">
+                  <button id="btnSaveGeminiKey" class="btn-primary-sm" type="button" data-i18n="rec.saveKey">保存</button>
+                  <button id="btnClearGeminiKey" class="btn-outline-sm" type="button" data-i18n="rec.clearKey">清除</button>
+                </div>
+              </div>
+              <textarea id="txtReceiptInput" class="receipt-textarea mono" rows="4" placeholder="START 09:30:00&#10;S 00:00&#10;1 (31) 03:12&#10;2 (32) 06:09&#10;F 2:23:55"></textarea>
+              <div class="anchor-ctrl-row">
+                <select id="selReceiptMode" class="ctrl-select" style="flex:1">
+                  <option value="auto" data-i18n="rec.modeAuto">自动判断格式</option>
+                  <option value="cumulative" data-i18n="rec.modeCum">累计时间</option>
+                  <option value="leg" data-i18n="rec.modeLeg">单段耗时</option>
+                </select>
+                <button id="btnParseReceipt" class="btn-primary-sm" type="button" data-i18n="rec.parseBtn">解析成绩条</button>
+              </div>
+              <p id="receiptStatus" class="status-note hidden"></p>
+              <div id="receiptTableWrap" class="receipt-table-wrap"></div>
+
+              <div class="clock-sync-box">
+                <div id="gpxClockInfo" class="fit-info">GPX 首点时刻：--</div>
+                <div class="anchor-ctrl-row">
+                  <input id="inpStartClock" class="ctrl-input mono" type="text" placeholder="起跑 09:30:00" style="width:110px" />
+                  <button id="btnSyncClockOffset" class="btn-outline-sm" type="button" data-i18n="rec.syncBtn">算偏移</button>
+                  <button id="btnAutoOffset" class="btn-outline-sm" type="button" data-i18n="rec.autoBtn">自动反推</button>
+                </div>
+                <div class="offset-row">
+                  <span class="field-lbl">Δt (s)</span>
+                  <input id="inpTimeOffset" class="ctrl-input mono" type="number" step="1" value="0" style="width:68px" />
+                  <button id="btnOffM10" class="btn-nudge" type="button">-10</button>
+                  <button id="btnOffM1" class="btn-nudge" type="button">-1</button>
+                  <button id="btnOffP1" class="btn-nudge" type="button">+1</button>
+                  <button id="btnOffP10" class="btn-nudge" type="button">+10</button>
+                </div>
+                <label class="chk-line">
+                  <input id="chkTrimToRace" type="checkbox" checked />
+                  <span data-i18n="rec.trimChk">裁剪起跑前与终点后多余轨迹</span>
+                </label>
+                <button id="btnApplyReceiptAlign" class="btn-accent-sm full-w" type="button" data-i18n="rec.applyBtn">🎯 按成绩条钉齐轨迹（全点 0px）</button>
+              </div>
+            </div>
+
+            <div class="box-section">
+              <div class="box-title">
+                <span data-i18n="imp.dpTitle">4. 点选地图点标（S→1→…→F）</span>
               </div>
               <p class="hint-text" data-i18n="imp.dpTip">对齐地图后，无需拖时间轴！只需按顺序点选地图上的 S → 1 → 2 → … → F（或先导入 O-SIM/.ppen 路线），点击「自动吸点分段」即可跑单调 DP 自动匹配打卡时刻。</p>
               <div class="anchor-ctrl-row">
@@ -322,8 +376,13 @@
               <div class="box-title"><span data-i18n="imp.styleTitle">显示微调</span></div>
               <div class="slider-row">
                 <span data-i18n="imp.lineW">轨迹线宽</span>
-                <input id="rngLineW" type="range" min="2" max="14" step="0.5" value="5" />
-                <span id="valLineW" class="mono">5.0 px</span>
+                <input id="rngLineW" type="range" min="1.5" max="12" step="0.3" value="4.2" />
+                <span id="valLineW" class="mono">4.2 px</span>
+              </div>
+              <div class="slider-row">
+                <span data-i18n="imp.opacity">轨迹透明度</span>
+                <input id="rngTrackOpacity" type="range" min="0.35" max="1.0" step="0.05" value="0.85" />
+                <span id="valTrackOpacity" class="mono">85%</span>
               </div>
               <div class="slider-row">
                 <span data-i18n="imp.arrowSz">箭头大小</span>

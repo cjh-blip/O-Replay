@@ -23,6 +23,13 @@ import {
 } from '../src/js/core/align.js';
 import { buildRunnerLegs, detectSlowZones, buildPkComparison } from '../src/js/core/metrics.js';
 import { buildLegShotPlan, resolveLegShotAtTime } from '../src/js/core/camera.js';
+import {
+  parseClockTimeSec,
+  parseReceiptText,
+  computeClockOffsetSec,
+  estimateOffsetFromCourse,
+  buildSplitLockedAnchors,
+} from '../src/js/core/splits-receipt.js';
 import { escapeHtml, sanitizeColor, isSafeImageSrc } from '../src/js/ui/dom-utils.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -319,6 +326,137 @@ test('applyGpxAlignment piecewise mode gives 0.0 px error at every pin & local i
   };
   const secRes = applyGpxAlignment(secGpx, pins, 2000, 1600, false);
   assert.equal(secRes.mode, 'affine');
+});
+
+// 13. Split receipt parser across thermal formats, OCR typos & anomalies
+test('parseReceiptText handles SI, reversed 2-col, leg-only, wall-clock & anomalies', () => {
+  // Format A: header start + (cum, leg)
+  const siTxt = `Start: 09:30:00
+S 00:00
+1 (31) 03:12 03:12
+2 (32) 06:09 02:57
+3 (33) 14:21 08:12
+F 16:00 01:39`;
+  const rA = parseReceiptText(siTxt);
+  assert.equal(rA.startClockStr, '09:30:00');
+  assert.equal(rA.detectedMode, 'two_col_cum_leg');
+  assert.equal(rA.rows.length, 5);
+  assert.equal(rA.rows[1].code, '31');
+  assert.equal(rA.rows[2].cumSec, 369);
+  assert.equal(rA.rows[2].legSec, 177);
+  assert.equal(rA.warnings.length, 0);
+
+  // Format B: reversed (leg, cum)
+  const revTxt = `1 03:12 03:12
+2 02:57 06:09
+3 08:12 14:21
+F 01:39 16:00`;
+  const rB = parseReceiptText(revTxt);
+  assert.equal(rB.detectedMode, 'two_col_leg_cum');
+  assert.equal(rB.rows[2].cumSec, 369);
+  assert.equal(rB.rows[4].cumSec, 960);
+
+  // Format C: single-column leg splits + OCR typos (O->0, l->1)
+  const legTxt = `1 03:l2
+2 O2:57
+3 02:10
+4 01:55`;
+  const rC = parseReceiptText(legTxt);
+  assert.equal(rC.detectedMode, 'leg');
+  assert.equal(rC.rows.length, 5); // auto-prepended Start
+  assert.equal(rC.rows[1].cumSec, 192);
+  assert.equal(rC.rows[2].cumSec, 369);
+  assert.equal(rC.rows[4].cumSec, 614);
+
+  // Format D: absolute wall-clock column
+  const clkTxt = `S 09:30:00
+1 09:33:12
+2 09:36:09
+F 09:46:00`;
+  const rD = parseReceiptText(clkTxt);
+  assert.equal(rD.detectedMode, 'clock');
+  assert.equal(rD.startClockStr, '09:30:00');
+  assert.equal(rD.rows[3].cumSec, 960);
+
+  // Anomaly detection on non-monotonic row
+  const badTxt = `S 00:00\n1 05:00\n2 04:00\nF 08:00`;
+  const rBad = parseReceiptText(badTxt, 'cumulative');
+  assert.equal(rBad.rows[2].anomaly, true);
+  assert.ok(rBad.warnings.length >= 1);
+  assert.equal(parseClockTimeSec('1：O5.30'), 3930);
+});
+
+// 14. Clock offset computation (watch early/late & official pre-started GPS) + auto estimate
+test('computeClockOffsetSec & estimateOffsetFromCourse recover Δt accurately', () => {
+  const mkLocal = (h, m, s) => new Date(2026, 11, 28, h, m, s, 0).getTime();
+  // Watch started 23s early (09:29:37), receipt Start 09:30:00 -> offset +23s
+  const oEarly = computeClockOffsetSec(mkLocal(9, 29, 37), '09:30:00');
+  assert.equal(oEarly.ok, true);
+  assert.equal(oEarly.offsetSec, 23);
+  // Watch started 8s late (09:30:08) -> offset -8s
+  const oLate = computeClockOffsetSec(mkLocal(9, 30, 8), '09:30:00');
+  assert.equal(oLate.offsetSec, -8);
+  // Official tracker turned on 28m (1680s) early at 09:02:00
+  const oOff = computeClockOffsetSec(mkLocal(9, 2, 0), '09:30:00');
+  assert.equal(oOff.offsetSec, 1680);
+
+  // Auto-estimate offset when GPS starts 45s before Start punch
+  const enu = [], ts = [];
+  for (let t = 0; t <= 400; t += 2) {
+    enu.push([t * 1.5, Math.sin(t * 0.04) * 80]);
+    ts.push(t);
+  }
+  const gpx = { name: 'est', enu, ts, dist: ts.map(t => t * 1.5), spd: ts.map(() => 2), ele: ts.map(() => 0), hr: ts.map(() => 140), cad: ts.map(() => 170) };
+  const trueOff = 45;
+  const rows = [
+    { id: 'S', cumSec: 0 },
+    { id: '1', cumSec: 80 },
+    { id: '2', cumSec: 180 },
+    { id: 'F', cumSec: 300 },
+  ];
+  const basePins = createDefaultAlignPins(gpx, 2000, 1600);
+  const rough = applyGpxAlignment(gpx, basePins, 2000, 1600, false);
+  const controls = rows.map(r => {
+    const idx = Math.round((r.cumSec + trueOff) / 2);
+    return { id: r.id, x: rough.track[idx][0], y: rough.track[idx][1] };
+  });
+  const est = estimateOffsetFromCourse(gpx, basePins, controls, rows, 2000, 1600);
+  assert.ok(Math.abs(est.offsetSec - trueOff) <= 1, `Expected ~${trueOff}, got ${est.offsetSec}`);
+});
+
+// 15. One-click split-locked anchors give 0.0 px error at every control
+test('buildSplitLockedAnchors + piecewise applyGpxAlignment lock every control at 0.0 px', () => {
+  const enu = [], ts = [];
+  for (let t = 0; t <= 360; t += 2) {
+    enu.push([t * 2, Math.cos(t * 0.05) * 60]);
+    ts.push(t);
+  }
+  const gpx = { name: 'lock', enu, ts, dist: ts.map(t => t * 2), spd: ts.map(() => 2.2), ele: ts.map(() => 0), hr: ts.map(() => 150), cad: ts.map(() => 172) };
+  const rows = [
+    { id: 'S', code: 'S', cumSec: 0 },
+    { id: '1', code: '31', cumSec: 90 },
+    { id: '2', code: '32', cumSec: 200 },
+    { id: 'F', code: 'F', cumSec: 300 },
+  ];
+  const controls = [
+    { id: 'S', x: 200, y: 800 },
+    { id: '1', x: 620, y: 520 },
+    { id: '2', x: 1180, y: 940 },
+    { id: 'F', x: 1700, y: 610 },
+  ];
+  const locked = buildSplitLockedAnchors(gpx, controls, rows, 30);
+  assert.equal(locked.anchors.length, 4);
+  assert.equal(locked.outOfRangeCount, 0);
+  assert.equal(gpx.ts[locked.startIdx], 30);
+  assert.equal(gpx.ts[locked.endIdx], 330);
+
+  const aligned = applyGpxAlignment(gpx, locked.anchors, 2000, 1600, false);
+  assert.equal(aligned.mode, 'piecewise');
+  assert.equal(aligned.rmsPx, 0);
+  for (let k = 0; k < controls.length; k++) {
+    const pt = aligned.track[locked.matchedControls[k].idx];
+    assert.ok(Math.hypot(pt[0] - controls[k].x, pt[1] - controls[k].y) <= 0.15);
+  }
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

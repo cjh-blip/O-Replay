@@ -247,12 +247,13 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
       iStart = Math.max(iStart, r.legs[state.selectedLegIdx].i1);
     }
 
-    // White halo pass for instant map readability
+    // Soft translucent white halo for map contour readability
+    const trkAlpha = Math.max(0.25, Math.min(1, state.trackOpacity ?? 0.85));
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(255,255,255,0.88)';
-    ctx.lineWidth = lineW + 3.6 * us;
+    ctx.strokeStyle = `rgba(255,255,255,${(0.56 * trkAlpha).toFixed(2)})`;
+    ctx.lineWidth = lineW + 2.2 * us;
     ctx.beginPath();
     let started = false;
     for (let i = iStart; i <= iEnd; i++) {
@@ -270,6 +271,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
     ctx.lineJoin = 'round';
     ctx.lineWidth = lineW;
     if (effectiveColorMode === 'runner') {
+      ctx.globalAlpha = trkAlpha;
       ctx.strokeStyle = r.color;
       ctx.beginPath();
       started = false;
@@ -284,7 +286,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
       for (let i = Math.max(1, iStart + 1); i <= iEnd; i++) {
         if (trk[i][8] !== trk[i - 1][8] || (trk[i][2] - trk[i - 1][2] > 30)) continue;
         const age = rt - trk[i][2];
-        const alpha = (!isCleanStatic && !fullBrightTrack && state.trailMode === 'comet') ? Math.max(0.12, 1 - age / 60) : 1;
+        const alpha = ((!isCleanStatic && !fullBrightTrack && state.trailMode === 'comet') ? Math.max(0.12, 1 - age / 60) : 1) * trkAlpha;
         ctx.globalAlpha = alpha;
         ctx.strokeStyle = effectiveColorMode === 'hr' ? hrToColor(trk[i][6]) : paceToColor(trk[i][4]);
         ctx.beginPath();
@@ -293,7 +295,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
         ctx.stroke();
       }
       if (!isCleanStatic && !fullBrightTrack && iEnd >= iStart && trk[iEnd]) {
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = trkAlpha;
         ctx.strokeStyle = effectiveColorMode === 'hr' ? hrToColor(cur.pt[6]) : paceToColor(cur.pt[4]);
         ctx.beginPath();
         ctx.moveTo(trk[iEnd][0], trk[iEnd][1]);
