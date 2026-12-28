@@ -49,13 +49,27 @@ def build_bundle_js():
     parts.append('\n})();\n')
     return '\n'.join(parts)
 
+def read_version_from_changelog():
+    ch_path = os.path.join(ROOT, 'CHANGELOG.md')
+    with open(ch_path, 'r', encoding='utf-8') as f:
+        text = f.read()
+    m = re.search(r'^##\s+(v\d+\.\d+\.\d+)\b', text, flags=re.M)
+    if not m:
+        raise RuntimeError('No SemVer heading (## vX.Y.Z) found in CHANGELOG.md')
+    return m.group(1)
+
 def main():
+    version = read_version_from_changelog()
     os.makedirs(WEB, exist_ok=True)
     os.makedirs(os.path.join(WEB, 'assets'), exist_ok=True)
     os.makedirs(os.path.join(WEB, 'demo'), exist_ok=True)
 
     with open(os.path.join(SRC, 'index.html'), 'r', encoding='utf-8') as f:
         index_html = f.read()
+    placeholder = '<span id="appVersion" class="ver-badge">dev</span>'
+    if placeholder not in index_html:
+        raise RuntimeError('Version badge placeholder missing in src/index.html')
+    index_html = index_html.replace(placeholder, f'<span id="appVersion" class="ver-badge">{version}</span>', 1)
     with open(os.path.join(SRC, 'css', 'app.css'), 'r', encoding='utf-8') as f:
         css_text = f.read()
     bundle_js = build_bundle_js()
@@ -96,9 +110,13 @@ def main():
     off_path = os.path.join(DIST, 'O-Replay-Offline.html')
     with open(off_path, 'w', encoding='utf-8') as f:
         f.write(off_html)
+    ver_off_path = os.path.join(DIST, f'O-Replay-{version}-Offline.html')
+    shutil.copy2(off_path, ver_off_path)
 
+    print(f'Version (from CHANGELOG.md): {version}')
     print(f'Built dist/web/ -> index.html + bundle.js ({len(bundle_js)/1024:.1f} KB) + app.css ({len(css_text)/1024:.1f} KB)')
     print(f'Built dist/O-Replay-Offline.html -> {os.path.getsize(off_path)/1024/1024:.2f} MB')
+    print(f'Copied {os.path.relpath(ver_off_path, ROOT)} -> {os.path.getsize(ver_off_path)} bytes')
 
 if __name__ == '__main__':
     main()

@@ -18,6 +18,14 @@ OFFLINE_HTML = os.path.join(ROOT, 'dist', 'O-Replay-Offline.html')
 SHOTS_DIR = os.path.join(ROOT, 'docs', 'screenshots')
 
 
+def read_expected_version():
+    with open(os.path.join(ROOT, 'CHANGELOG.md'), 'r', encoding='utf-8') as f:
+        text = f.read()
+    m = re.search(r'^##\s+(v\d+\.\d+\.\d+)\b', text, flags=re.M)
+    assert m, 'No SemVer heading found in CHANGELOG.md'
+    return m.group(1)
+
+
 def find_browser():
     env_b = os.environ.get('OREPLAY_BROWSER', '').strip()
     if env_b and os.path.exists(env_b):
@@ -51,6 +59,7 @@ window.addEventListener('load', () => {
       legs: window.__OREPLAY__.state.runners[0]?.legs?.length || 0,
       zoomText: document.getElementById('valVidZoom')?.textContent || '',
       hdrSub: document.getElementById('hdrSub')?.textContent || '',
+      appVersion: document.getElementById('appVersion')?.textContent || '',
       jsErr: window.__err
     };
     const p = document.createElement('pre'); p.id = '__OFF__'; p.textContent = JSON.stringify(r); document.body.appendChild(p);
@@ -72,6 +81,8 @@ window.addEventListener('load', () => {
     assert m, 'Offline probe output missing'
     data = json.loads(m.group(1).replace('&quot;', '"').replace('&amp;', '&'))
     assert data['runners'] == 2 and data['imgLoaded'] and data['legs'] == 20 and data['jsErr'] == [], f'Offline FAIL: {data}'
+    expected_ver = read_expected_version()
+    assert data['appVersion'] == expected_ver, f'Offline appVersion mismatch: {data["appVersion"]} != {expected_ver}'
     assert 'O-SIM' in data['hdrSub'], f'Unexpected header subtitle: {data}'
     assert re.fullmatch(r'\d+(?:\.\d+)?×', data['zoomText']), f'Zoom label must be multiplier only: {data}'
     print('PASS  offline file:// O-Replay-Offline.html:', data)
@@ -242,6 +253,7 @@ window.addEventListener('load', () => {
         legFixedOk,
         legApproachOk,
         zoomLabel: document.getElementById('valVidZoom').textContent,
+        appVersion: document.getElementById('appVersion')?.textContent || '',
         staticSize: [sm.width, sm.height],
         jsErr: window.__err
       })});
@@ -338,6 +350,8 @@ window.addEventListener('load', () => {
         assert 'err' not in received, f'E2E error: {received["err"]}'
         assert 'report' in received and 'video' in received and 'static_png' in received, 'Missing E2E payloads'
         rep = received['report']
+        expected_ver = read_expected_version()
+        assert rep['appVersion'] == expected_ver, f'Web appVersion mismatch: {rep["appVersion"]} != {expected_ver}'
         assert rep['jsErr'] == [] and rep['fixedDelta'] == 0, f'Report assertion fail: {rep}'
         assert rep['neutralCredit'], f'Unexpected header subtitle in DOM: {rep}'
         assert re.fullmatch(r'\d+(?:\.\d+)?×', rep['zoomLabel']), f'Zoom label must be multiplier only: {rep}'
