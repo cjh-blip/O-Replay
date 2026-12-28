@@ -21,10 +21,26 @@ export function fitBox(mapCanvas, x0, y0, x1, y1, instant = false) {
 }
 
 export function applyViewPreset(mapCanvas, mode, instant = false) {
+  if ((mode === 'leg_fixed' || mode === 'leg_approach')) {
+    const p = getPrimaryRunner();
+    if (!p || !p.legs?.length) {
+      showToast(
+        state.lang === 'en'
+          ? 'Split legs required first (import course or tap-to-snap)'
+          : '请先完成分段（导入路线或点图自动吸点）'
+      );
+      mode = 'full';
+    }
+  }
   state.viewMode = mode;
   document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
   if (mode === 'full') document.getElementById('btnViewFull')?.classList.add('active');
-  if (mode === 'follow') document.getElementById('btnViewFollow')?.classList.add('active');
+  if (mode === 'leg_fixed') document.getElementById('btnViewLegFixed')?.classList.add('active');
+  if (mode === 'leg_approach') document.getElementById('btnViewLegApproach')?.classList.add('active');
+  if (mode === 'follow') {
+    document.getElementById('btnViewFollow')?.classList.add('active');
+    state.followZoom = Math.max(0.12, Math.min(8, state.zoom || 1.0));
+  }
 
   if (mode === 'full') {
     const iw = state.course.imgW || 2048, ih = state.course.imgH || 2048;
@@ -42,6 +58,29 @@ export function applyViewPreset(mapCanvas, mode, instant = false) {
     const pad = Math.max(60, Math.max(x1 - x0, y1 - y0) * 0.08);
     fitBox(mapCanvas, Math.max(0, x0 - pad), Math.max(0, y0 - pad), Math.min(iw, x1 + pad), Math.min(ih, y1 + pad), instant);
   }
+}
+
+export function zoomViewportBy(mapCanvas, factor, anchorClientX = null, anchorClientY = null) {
+  const baseZ = state.viewMode === 'follow' ? (state.followZoom || state.zoom || 1.0) : (state.zoom || 1.0);
+  const nextZ = Math.max(0.12, Math.min(8, baseZ * factor));
+  if (state.viewMode === 'follow') {
+    state.followZoom = nextZ;
+    state.zoom = nextZ;
+    state.targetZoom = nextZ;
+    return;
+  }
+  if (anchorClientX !== null && anchorClientY !== null) {
+    const before = screenToWorld(mapCanvas, anchorClientX, anchorClientY);
+    state.zoom = nextZ;
+    const after = screenToWorld(mapCanvas, anchorClientX, anchorClientY);
+    state.camX += before[0] - after[0];
+    state.camY += before[1] - after[1];
+  } else {
+    state.zoom = nextZ;
+  }
+  state.targetCamX = null;
+  state.targetCamY = null;
+  state.targetZoom = null;
 }
 
 export function drawMap(mapCanvas, mapCtx, mapImg) {
@@ -120,6 +159,8 @@ export function setPickMode(m) {
 export function bindMapInteractions(mapCanvas, hooks) {
   let dragMode = null; // null | 'map' | 'pin' | 'track'
   let activePinIdx = -1;
+  let newlySpawnedPin = false;
+  let newlySpawnedPinId = '';
   let dX = 0, dY = 0, cX0 = 0, cY0 = 0;
   let wX0 = 0, wY0 = 0;
   let dragStartAnchors = null;
@@ -214,6 +255,29 @@ export function bindMapInteractions(mapCanvas, hooks) {
       }
       const th = hitTestPrimaryGpxTrack(e.clientX, e.clientY);
       if (th) {
+        if (state.alignSubMode === 'grab') {
+          const refGpx = state.pendingGpx || state.runners.find(r => r._gpxRaw)?._gpxRaw;
+          if (refGpx && refGpx.enu[th.idx]) {
+            const id = nextPinId();
+            state.customAnchors.push({
+              map: 'A',
+              id,
+              x: th.x,
+              y: th.y,
+              e: refGpx.enu[th.idx][0],
+              n: refGpx.enu[th.idx][1],
+              idx: th.idx,
+              t: refGpx.ts[th.idx] || 0,
+            });
+            dragMode = 'pin';
+            activePinIdx = state.customAnchors.length - 1;
+            newlySpawnedPin = true;
+            newlySpawnedPinId = id;
+            mapCanvas.style.cursor = 'grabbing';
+            mapCanvas.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
         dragMode = 'track';
         trackHit = th;
         trackDragged = false;
@@ -228,7 +292,10 @@ export function bindMapInteractions(mapCanvas, hooks) {
     }
     dragMode = 'map'; dX = e.clientX; dY = e.clientY; cX0 = state.camX; cY0 = state.camY;
     state.targetCamX = null; state.targetCamY = null; state.targetZoom = null;
-    if (state.viewMode === 'follow') { state.viewMode = 'custom'; document.getElementById('btnViewFollow')?.classList.remove('active'); }
+    if (state.viewMode === 'follow' || state.viewMode === 'leg_fixed' || state.viewMode === 'leg_approach') {
+      state.viewMode = 'custom';
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+    }
     mapCanvas.setPointerCapture(e.pointerId);
   });
 
@@ -262,7 +329,7 @@ export function bindMapInteractions(mapCanvas, hooks) {
       } else {
         const th = hitTestPrimaryGpxTrack(e.clientX, e.clientY);
         state.hoveredTrack = !!th;
-        mapCanvas.style.cursor = th ? 'move' : '';
+        mapCanvas.style.cursor = th ? (state.alignSubMode === 'grab' ? 'crosshair' : 'move') : '';
       }
     } else if (state.hoveredPinIdx !== -1 || state.hoveredTrack) {
       state.hoveredPinIdx = -1;
@@ -274,6 +341,13 @@ export function bindMapInteractions(mapCanvas, hooks) {
   const finishDrag = () => {
     if (dragMode === 'pin') {
       hooks.onAlignCommit?.();
+      if (newlySpawnedPin) {
+        showToast(
+          state.lang === 'en'
+            ? `Pinned ${newlySpawnedPinId} — right-click any extra pin to remove`
+            : `已钉住图钉 ${newlySpawnedPinId}（右键多余图钉可删除）`
+        );
+      }
     } else if (dragMode === 'track') {
       if (!trackDragged && trackHit) {
         const refGpx = state.pendingGpx || state.runners.find(r => r._gpxRaw)?._gpxRaw;
@@ -302,6 +376,8 @@ export function bindMapInteractions(mapCanvas, hooks) {
     }
     dragMode = null;
     activePinIdx = -1;
+    newlySpawnedPin = false;
+    newlySpawnedPinId = '';
     dragStartAnchors = null;
     trackHit = null;
     trackDragged = false;
@@ -313,12 +389,7 @@ export function bindMapInteractions(mapCanvas, hooks) {
   mapCanvas.addEventListener('wheel', e => {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.16 : 1 / 1.16;
-    const before = screenToWorld(mapCanvas, e.clientX, e.clientY);
-    state.zoom = Math.max(0.12, Math.min(8, state.zoom * factor));
-    const after = screenToWorld(mapCanvas, e.clientX, e.clientY);
-    state.camX += before[0] - after[0];
-    state.camY += before[1] - after[1];
-    state.targetCamX = null; state.targetCamY = null; state.targetZoom = null;
+    zoomViewportBy(mapCanvas, factor, e.clientX, e.clientY);
   }, { passive: false });
 }
 

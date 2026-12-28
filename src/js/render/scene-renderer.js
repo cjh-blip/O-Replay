@@ -40,12 +40,13 @@ export function hrToColor(hr) {
   return `rgb(${r},${g},${b})`;
 }
 
-export function drawCourseOverprint(ctx, course, scalePxPerM) {
+export function drawCourseOverprint(ctx, course, scalePxPerM, overprintScale = 1.0) {
   const ctrls = course.controls || [];
   if (!ctrls.length) return;
   const pxPerM = Math.max(0.5, scalePxPerM || 1.0);
-  const rCircle = 28 * pxPerM; // ISOM ~5.6mm diameter at 1:10k
-  const lw = Math.max(2.6, 3.3 * pxPerM);
+  const os = Math.max(0.35, Math.min(2.5, overprintScale || 1.0));
+  const rCircle = 28 * pxPerM * os; // ISOM ~5.6mm diameter at 1:10k
+  const lw = Math.max(2.0, 3.3 * pxPerM * os);
   const purple = 'rgba(168, 22, 148, 0.88)';
 
   ctx.save();
@@ -111,14 +112,14 @@ export function drawCourseOverprint(ctx, course, scalePxPerM) {
       if (prev) { const d = Math.hypot(prev.x - c.x, prev.y - c.y) || 1; bx += (prev.x - c.x) / d; by += (prev.y - c.y) / d; }
       if (next) { const d = Math.hypot(next.x - c.x, next.y - c.y) || 1; bx += (next.x - c.x) / d; by += (next.y - c.y) / d; }
       const bl = Math.hypot(bx, by);
-      const lx = c.x + (bl > 0.1 ? (-bx / bl) : 0.7) * (rCircle + 20 * pxPerM);
-      const ly = c.y + (bl > 0.1 ? (-by / bl) : -0.7) * (rCircle + 20 * pxPerM);
+      const lx = c.x + (bl > 0.1 ? (-bx / bl) : 0.7) * (rCircle + 20 * pxPerM * os);
+      const ly = c.y + (bl > 0.1 ? (-by / bl) : -0.7) * (rCircle + 20 * pxPerM * os);
       ctx.save();
-      ctx.font = `bold ${Math.round(25 * pxPerM)}px system-ui, "Microsoft YaHei", sans-serif`;
+      ctx.font = `bold ${Math.round(25 * pxPerM * os)}px system-ui, "Microsoft YaHei", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.strokeStyle = 'rgba(255,255,255,0.88)';
-      ctx.lineWidth = Math.max(4, 5.5 * pxPerM);
+      ctx.lineWidth = Math.max(3.2, 5.5 * pxPerM * os);
       ctx.strokeText(String(c.id), lx, ly);
       ctx.fillStyle = purple;
       ctx.fillText(String(c.id), lx, ly);
@@ -185,7 +186,7 @@ export function renderSceneOnContext(ctx, state, opts = {}) {
 
   // 1. Optional ISOM purple course overprint
   if (state.showOverprint && state.course.controls?.length) {
-    drawCourseOverprint(ctx, state.course, state.course.scalePxPerM);
+    drawCourseOverprint(ctx, state.course, state.course.scalePxPerM, state.overprintScale);
   }
 
   // 2. Straight reference line for selected leg
@@ -391,14 +392,15 @@ export function drawAlignPins(ctx, state) {
   const colors = ['#16a34a', '#2563eb', '#9333ea', '#d97706', '#e11d48'];
 
   ctx.save();
-  if (anchors.length === 2) {
+  if (anchors.length >= 2) {
+    const chain = [...anchors].sort((a, b) => ((Number.isInteger(a.idx) ? a.idx : 0) - (Number.isInteger(b.idx) ? b.idx : 0)));
     ctx.save();
     ctx.setLineDash([6 * px, 5 * px]);
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
     ctx.lineWidth = 1.6 * px;
     ctx.beginPath();
-    ctx.moveTo(anchors[0].x, anchors[0].y);
-    ctx.lineTo(anchors[1].x, anchors[1].y);
+    ctx.moveTo(chain[0].x, chain[0].y);
+    for (let k = 1; k < chain.length; k++) ctx.lineTo(chain[k].x, chain[k].y);
     ctx.stroke();
     ctx.restore();
   }

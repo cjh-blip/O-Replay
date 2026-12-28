@@ -84,6 +84,12 @@ export function updateHUD() {
   const pt = getRunnerTimeAtGlobal(p, state.currentTime, state.selectedLegIdx, state.pkSyncMode);
   const cur = getInterpolatedState(p.track, pt);
   const legInfo = getLegAtTime(p, pt);
+  const badgeEl = document.getElementById('hudMapBadge');
+  if (badgeEl) {
+    badgeEl.textContent = p.source === 'gpx'
+      ? 'GPX'
+      : ((p.source === 'osim-replay' || p.source === 'synthetic-demo') ? 'O-SIM' : 'MAP');
+  }
   document.getElementById('hudLeg').textContent = legInfo?.leg?.id || '--';
   document.getElementById('hudTime').textContent = fmtTime(pt);
   const statParts = [`${fmtPaceFromSpeed(cur.pt[4])}/km`];

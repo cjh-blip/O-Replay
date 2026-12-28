@@ -61,9 +61,98 @@ export function fitTransform(anchors) {
   return null;
 }
 
-export function applyGpxAlignment(gpx, anchors, imgW, imgH, dual = false, splitIdx = 0) {
+/**
+ * Exact closed-form 2-point orientation-preserving similarity from ENU (e, n)
+ * to image (x, y) — zero shear, zero flip, 0.0 px error at both pins.
+ */
+export function fitSimilarity2(a1, a2) {
+  const u = a2.e - a1.e;
+  const v = -(a2.n - a1.n);
+  const d2 = u * u + v * v;
+  if (d2 < 1e-6) {
+    return {
+      mode: 'translate',
+      scale: 1,
+      map: (e, n) => [a1.x + (e - a1.e), a1.y - (n - a1.n)],
+    };
+  }
+  const dx = a2.x - a1.x;
+  const dy = a2.y - a1.y;
+  const ca = (dx * u + dy * v) / d2;
+  const cb = (dy * u - dx * v) / d2;
+  const scale = Math.hypot(ca, cb);
+  return {
+    mode: 'similarity',
+    scale,
+    map: (e, n) => {
+      const du = e - a1.e;
+      const dv = -(n - a1.n);
+      return [
+        a1.x + ca * du - cb * dv,
+        a1.y + cb * du + ca * dv,
+      ];
+    },
+  };
+}
+
+export function applyGpxAlignment(gpx, anchors, imgW, imgH, dual = false, splitIdx = 0, opts = {}) {
   const ancA = anchors.filter(a => a.map !== 'B');
   const ancB = anchors.filter(a => a.map === 'B');
+
+  // QuickRoute-style piecewise segment similarity:
+  // exact 0.0 px error at EVERY pin along the track, zero global shear/distortion!
+  const canPiecewise =
+    opts.usePiecewise !== false &&
+    !dual &&
+    ancA.length >= 2 &&
+    ancA.every(a =>
+      Number.isInteger(a.idx) &&
+      a.idx >= 0 &&
+      a.idx < gpx.enu.length &&
+      Math.hypot(gpx.enu[a.idx][0] - a.e, gpx.enu[a.idx][1] - a.n) < 1.0
+    );
+
+  if (canPiecewise) {
+    const byIdx = new Map();
+    for (const a of [...ancA].sort((p, q) => p.idx - q.idx)) {
+      byIdx.set(a.idx, a);
+    }
+    const sorted = Array.from(byIdx.values());
+    if (sorted.length >= 2) {
+      const segs = [];
+      for (let k = 0; k < sorted.length - 1; k++) {
+        segs.push(fitSimilarity2(sorted[k], sorted[k + 1]));
+      }
+      const scales = segs.map(s => s.scale).filter(s => s > 0 && Number.isFinite(s)).sort((a, b) => a - b);
+      const scalePxPerM = scales.length ? scales[Math.floor(scales.length / 2)] : 1.0;
+
+      const track = [];
+      let k = 0;
+      for (let i = 0; i < gpx.enu.length; i++) {
+        while (k < segs.length - 1 && i >= sorted[k + 1].idx) k++;
+        const [e, n] = gpx.enu[i];
+        const [mx, my] = segs[k].map(e, n);
+        track.push([
+          Math.round(mx * 10) / 10,
+          Math.round(my * 10) / 10,
+          Math.round(gpx.ts[i] * 10) / 10,
+          Math.round(gpx.dist[i] * 10) / 10,
+          Math.round(gpx.spd[i] * 100) / 100,
+          Math.round(gpx.ele[i] * 10) / 10,
+          gpx.hr[i],
+          gpx.cad[i],
+          0,
+        ]);
+      }
+      return {
+        track,
+        scalePxPerM,
+        mode: sorted.length >= 3 ? 'piecewise' : 'similarity',
+        rmsPx: 0,
+      };
+    }
+  }
+
   let tfA = fitTransform(ancA);
   let tfB = dual ? fitTransform(ancB) : null;
 

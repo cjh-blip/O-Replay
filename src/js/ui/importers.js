@@ -18,6 +18,17 @@ function isCrossOriginHttp(url) {
   try { return new URL(url).origin !== window.location.origin; } catch (_) { return false; }
 }
 
+function setOverprintVisible(flag) {
+  state.showOverprint = !!flag;
+  const chk = document.getElementById('chkOverprint');
+  if (chk) chk.checked = !!flag;
+}
+
+export function setAlignSubMode(subMode) {
+  state.alignSubMode = subMode === 'grab' ? 'grab' : 'move';
+  updateAlignUi();
+}
+
 export function updateAlignUi() {
   const hasGpx = state.runners.some(r => r.source === 'gpx' && r._gpxRaw);
   const tb = document.getElementById('alignToolbar');
@@ -32,6 +43,12 @@ export function updateAlignUi() {
   }
   const rstBtn = document.getElementById('btnResetAlign');
   if (rstBtn) rstBtn.disabled = !hasGpx;
+  document.getElementById('btnAlignModeMove')?.classList.toggle('active', state.alignSubMode !== 'grab');
+  document.getElementById('btnAlignModeGrab')?.classList.toggle('active', state.alignSubMode === 'grab');
+  const hint = document.getElementById('alignHintText');
+  if (hint) {
+    hint.textContent = t(state.lang, state.alignSubMode === 'grab' ? 'align.hintGrab' : 'align.hintMove');
+  }
 }
 
 export function setAlignMode(enabled) {
@@ -128,9 +145,16 @@ export function loadBundle(mapImg, mapCanvas, bundle, mapSrcUrl) {
   state.draftControls = [];
   state.pendingGpx = null;
   state.alignMode = false;
+  state.alignSubMode = 'move';
+  state.overprintScale = 1.0;
+  const ovInp = document.getElementById('rngOverprintSz');
+  if (ovInp) ovInp.value = '1';
+  const ovVal = document.getElementById('valOverprintSz');
+  if (ovVal) ovVal.textContent = '1.00×';
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;
+  setOverprintVisible(true);
   document.getElementById('selectedLegBadge')?.classList.add('hidden');
   const ppBtn = document.getElementById('btnPlayPause');
   if (ppBtn) ppBtn.innerHTML = `▶ <span data-i18n="btn.play">${t(state.lang, 'btn.play')}</span>`;
@@ -189,7 +213,14 @@ export function realignAllGpxRunners(opts = {}) {
     state.course.scalePxPerM = lastRes.scalePxPerM;
     const fitEl = document.getElementById('anchorFitInfo');
     if (fitEl) {
-      fitEl.textContent = `${lastRes.mode} · ${state.customAnchors.length} ${state.lang === 'en' ? 'pins' : '图钉'} · ${lastRes.rmsPx > 0 ? `RMS ${lastRes.rmsPx.toFixed(1)} px` : (state.lang === 'en' ? 'Drag pins to align' : '拖动图钉对齐')}`;
+      const nPins = state.customAnchors.length;
+      if (lastRes.mode === 'piecewise') {
+        fitEl.textContent = state.lang === 'en'
+          ? `piecewise · ${nPins} pins · 0.0 px at pins`
+          : `分段弹性 · ${nPins} 图钉 · 钉点零误差`;
+      } else {
+        fitEl.textContent = `${lastRes.mode} · ${nPins} ${state.lang === 'en' ? 'pins' : '图钉'} · ${lastRes.rmsPx > 0 ? `RMS ${lastRes.rmsPx.toFixed(1)} px` : (state.lang === 'en' ? '0.0 px at pins' : '钉点零误差')}`;
+      }
     }
   }
   if (!fast) {
@@ -241,6 +272,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
             state.runners = [rr];
             state.primaryRunnerIdx = 0;
             state.selectedLegIdx = null;
+            setOverprintVisible(true);
           } else {
             rr.color = RUNNER_PALETTE[state.runners.length % RUNNER_PALETTE.length];
             rr.visible = true;
@@ -250,6 +282,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
           setStatus('importStatus', `O-SIM replay loaded (zero calibration): ${f.name} (${rr.legs.length} legs)`);
         } else if (parsed.type === 'osim-course') {
           Object.assign(state.course, parsed.data);
+          setOverprintVisible(true);
           setStatus('importStatus', `O-SIM course loaded: ${parsed.data.title} (${parsed.data.controls.length} controls)`);
         }
       } catch (err) {
@@ -276,6 +309,7 @@ export async function importTrackFiles(mapImg, mapCanvas, files) {
           state.selectedLegIdx = null;
         }
         _gpxSeq += 1;
+        setOverprintVisible(false);
         const dual = !!document.getElementById('chkDualMap')?.checked;
         if (!state.customAnchors.length) {
           state.customAnchors = createDefaultAlignPins(gpx, state.course.imgW, state.course.imgH);
@@ -384,6 +418,12 @@ export function resetToBlank() {
   state.customAnchors = [];
   state.pendingGpx = null;
   state.alignMode = false;
+  state.alignSubMode = 'move';
+  state.overprintScale = 1.0;
+  const ovInp = document.getElementById('rngOverprintSz');
+  if (ovInp) ovInp.value = '1';
+  const ovVal = document.getElementById('valOverprintSz');
+  if (ovVal) ovVal.textContent = '1.00×';
   state.anchorsNeedMapRefit = false;
   state.hoveredPinIdx = -1;
   state.hoveredTrack = false;
@@ -447,7 +487,14 @@ export function runDpSnapOnRunners() {
     }
     state.draftControls = [];
     setPickMode(null);
-    setStatus('dpStatus', `DP snapped ${p.controls.length} controls → ${p.legs.length} legs (RMS ${res.rmsPx.toFixed(1)} px)`);
+    let msg = `DP snapped ${p.controls.length} controls → ${p.legs.length} legs (RMS ${res.rmsPx.toFixed(1)} px)`;
+    if (p.source === 'gpx' && state.imgLoaded) {
+      setOverprintVisible(false);
+      msg += state.lang === 'en'
+        ? ' · Overprint auto-hidden to avoid doubling printed circles'
+        : ' · 已自动隐藏紫线避免与底图双圈（可在顶部重新勾选）';
+    }
+    setStatus('dpStatus', msg);
     refreshAllViews();
   } catch (err) {
     setStatus('dpStatus', `DP snap error: ${err.message}`);

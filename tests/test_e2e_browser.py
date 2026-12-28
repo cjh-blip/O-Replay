@@ -164,6 +164,9 @@ window.addEventListener('load', () => {
         api.state.runners.length === 1 &&
         api.state.customAnchors.length === 2 &&
         api.state.anchorsNeedMapRefit === true &&
+        api.state.showOverprint === false &&
+        document.getElementById('chkOverprint').checked === false &&
+        document.getElementById('hudMapBadge')?.textContent === 'GPX' &&
         !document.getElementById('noMapBanner').classList.contains('hidden');
 
       // Load a tiny 1x1 PNG as map image via canvas data URL -> File
@@ -191,10 +194,33 @@ window.addEventListener('load', () => {
       const yAfter = api.state.runners[0].track[0][1];
       const fitText = document.getElementById('anchorFitInfo')?.textContent || '';
       const rmsMatch = /RMS\s+([\d.]+)\s+px/.exec(fitText);
-      const nudgeOk = Math.hypot(xAfter - xBefore, yAfter - yBefore) > 5 && rmsMatch && parseFloat(rmsMatch[1]) < 0.2;
+      const exactZero = fitText.includes('钉点零误差') || fitText.includes('0.0 px');
+      const nudgeOk = Math.hypot(xAfter - xBefore, yAfter - yBefore) > 5 && (exactZero || (!!rmsMatch && parseFloat(rmsMatch[1]) < 0.2));
+
+      api.setAlignSubMode('grab');
+      const grabModeOk =
+        api.state.alignSubMode === 'grab' &&
+        document.getElementById('btnAlignModeGrab').classList.contains('active');
 
       document.getElementById('btnAlignDone').click();
       const doneOk = api.state.alignMode === false && document.getElementById('alignToolbar').classList.contains('hidden');
+
+      // Restore Qingshiling demo & test Follow zoom + live Camera v2.1 modes
+      await api.loadQingshilingDemo();
+      await new Promise(res => setTimeout(res, 600));
+      api.applyViewPreset('follow', true);
+      const z0 = api.state.followZoom;
+      document.getElementById('btnZoomIn').click();
+      document.getElementById('btnZoomIn').click();
+      const zExpected = api.state.followZoom;
+      await new Promise(res => setTimeout(res, 250));
+      const followZoomOk = zExpected > z0 * 1.4 && Math.abs(api.state.followZoom - zExpected) < 1e-6 && Math.abs(api.state.zoom - zExpected) < 0.05;
+
+      api.applyViewPreset('leg_fixed', false);
+      const legFixedOk = api.state.viewMode === 'leg_fixed' && document.getElementById('btnViewLegFixed').classList.contains('active');
+      api.applyViewPreset('leg_approach', false);
+      const legApproachOk = api.state.viewMode === 'leg_approach' && document.getElementById('btnViewLegApproach').classList.contains('active');
+      api.applyViewPreset('full', true);
 
       await fetch('/report', { method: 'POST', body: JSON.stringify({
         runners: api.state.runners.length,
@@ -210,15 +236,17 @@ window.addEventListener('load', () => {
         gpxNoMapOk,
         mapLoadedAlignOk,
         nudgeOk,
+        grabModeOk,
         doneOk,
+        followZoomOk,
+        legFixedOk,
+        legApproachOk,
         zoomLabel: document.getElementById('valVidZoom').textContent,
         staticSize: [sm.width, sm.height],
         jsErr: window.__err
       })});
 
-      // Restore Qingshiling demo & record real PK video of leg 14->15 (44->45) using leg_approach
-      await api.loadQingshilingDemo();
-      await new Promise(res => setTimeout(res, 600));
+      // Record real PK video of leg 14->15 (44->45) using leg_approach
       api.selectLeg(14);
       api.exportTrajectoryVideo({
         scope: 'leg',
@@ -319,7 +347,10 @@ window.addEventListener('load', () => {
         assert rep['gpxNoMapOk'], f'GPX without map failed: {rep}'
         assert rep['mapLoadedAlignOk'], f'Map load auto-refit failed: {rep}'
         assert rep['nudgeOk'], f'nudgeGpxAlignment failed: {rep}'
+        assert rep['grabModeOk'], f'grabMode toggle failed: {rep}'
         assert rep['doneOk'], f'btnAlignDone exit failed: {rep}'
+        assert rep['followZoomOk'], f'follow mode zoom failed: {rep}'
+        assert rep['legFixedOk'] and rep['legApproachOk'], f'live tripod camera modes failed: {rep}'
         print('PASS  web E2E report:', rep)
 
         # Save static clean track map PNG + lightweight JPEG

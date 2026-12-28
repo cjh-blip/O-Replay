@@ -44,6 +44,8 @@
         <div class="map-toolbar">
           <div class="toolbar-group">
             <button id="btnViewFull" class="tool-btn active" type="button" data-i18n="view.full">全图</button>
+            <button id="btnViewLegFixed" class="tool-btn" type="button" data-i18n="view.legFixed">分段定机位</button>
+            <button id="btnViewLegApproach" class="tool-btn" type="button" data-i18n="view.legApproach">分段+入点</button>
             <button id="btnViewFollow" class="tool-btn" type="button" data-i18n="view.follow">跟随</button>
             <button id="btnViewA" class="tool-btn hidden" type="button">Map A</button>
             <button id="btnViewB" class="tool-btn hidden" type="button">Map B</button>
@@ -102,8 +104,12 @@
 
           <!-- Direct-manipulation GPX alignment floating toolbar -->
           <div id="alignToolbar" class="align-toolbar hidden">
-            <span class="align-hint" data-i18n="align.hint">拖轨迹平移 · 拖 A/B 图钉旋转缩放 · 点轨迹加图钉</span>
+            <span id="alignHintText" class="align-hint" data-i18n="align.hintMove">拖轨迹平移 · 拖 A/B 图钉旋转缩放 · 切「点拉纠偏」可一拖钉死误差段</span>
             <div class="align-btns">
+              <div class="align-mode-seg">
+                <button id="btnAlignModeMove" class="align-mode-btn active" type="button" data-i18n="align.modeMove">✋ 整体平移</button>
+                <button id="btnAlignModeGrab" class="align-mode-btn" type="button" data-i18n="align.modeGrab">📌 点拉纠偏</button>
+              </div>
               <button id="btnRotL5" class="align-btn" type="button" title="Rotate -5°">⟲5°</button>
               <button id="btnRotL1" class="align-btn" type="button" title="Rotate -1°">⟲1°</button>
               <button id="btnRotR1" class="align-btn" type="button" title="Rotate +1°">⟳1°</button>
@@ -322,6 +328,11 @@
                 <span data-i18n="imp.arrowSz">箭头大小</span>
                 <input id="rngArrowSz" type="range" min="0.7" max="1.6" step="0.05" value="1.0" />
                 <span id="valArrowSz" class="mono">1.0×</span>
+              </div>
+              <div class="slider-row">
+                <span data-i18n="imp.overprintSz">紫圈大小</span>
+                <input id="rngOverprintSz" type="range" min="0.4" max="2.0" step="0.05" value="1.0" />
+                <span id="valOverprintSz" class="mono">1.00×</span>
               </div>
               <div class="slider-row">
                 <span data-i18n="imp.tagLabel">主选手代号</span>

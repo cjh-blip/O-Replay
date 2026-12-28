@@ -484,7 +484,17 @@ html, body {
   max-width: calc(100% - 24px);
 }
 .align-hint { font-size: 11px; font-weight: 600; color: #cbd5e1; white-space: nowrap; }
-.align-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.align-btns { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; }
+.align-mode-seg {
+  display: inline-flex; padding: 2px; border-radius: 7px;
+  background: rgba(255,255,255,0.12); margin-right: 4px; gap: 2px;
+}
+.align-mode-btn {
+  padding: 3px 8px; border-radius: 5px; border: 0;
+  background: transparent; color: #cbd5e1; font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.align-mode-btn:hover { color: #fff; background: rgba(255,255,255,0.12); }
+.align-mode-btn.active { background: #fff; color: #0f172a; }
 .align-btn {
   padding: 4px 8px; border-radius: 6px;
   border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.10);

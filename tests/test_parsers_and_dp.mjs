@@ -14,6 +14,8 @@ import {
 } from '../src/js/core/parsers.js';
 import {
   fitTransform,
+  fitSimilarity2,
+  applyGpxAlignment,
   snapControlsToTrackDP,
   createDefaultAlignPins,
   transformAnchors,
@@ -257,6 +259,66 @@ test('createDefaultAlignPins, transformAnchors & findNearestTrackPoint', () => {
   const hit = findNearestTrackPoint(trk, 98, 13, 10);
   assert.equal(hit.idx, 1);
   assert.equal(findNearestTrackPoint(trk, 98, 13, 2), null);
+});
+
+// 12. QuickRoute-style piecewise segment similarity alignment
+test('applyGpxAlignment piecewise mode gives 0.0 px error at every pin & local independence', () => {
+  const enu = [];
+  const ts = [];
+  for (let i = 0; i <= 30; i++) {
+    enu.push([i * 10, Math.sin(i * 0.3) * 30]);
+    ts.push(i * 5);
+  }
+  const gpx = {
+    name: 'pw',
+    enu,
+    ts,
+    dist: ts.map((_, i) => i * 10),
+    spd: ts.map(() => 2.5),
+    ele: ts.map(() => 50),
+    hr: ts.map(() => 150),
+    cad: ts.map(() => 170),
+  };
+  const pins = [0, 10, 20, 30].map((idx, k) => ({
+    map: 'A',
+    id: String.fromCharCode(65 + k),
+    idx,
+    e: enu[idx][0],
+    n: enu[idx][1],
+    x: 100 + idx * 18 + (k === 3 ? 60 : 0),
+    y: 400 + (k === 2 ? -80 : (k === 3 ? 110 : 0)),
+    t: ts[idx],
+  }));
+
+  const res = applyGpxAlignment(gpx, pins, 2000, 1600, false);
+  assert.equal(res.mode, 'piecewise');
+  assert.equal(res.rmsPx, 0);
+  for (const p of pins) {
+    const pt = res.track[p.idx];
+    assert.ok(Math.hypot(pt[0] - p.x, pt[1] - p.y) <= 0.15, `Pin ${p.id} drifted: ${pt[0]},${pt[1]} vs ${p.x},${p.y}`);
+  }
+
+  // Moving pin D (idx 30) must NOT move segment A->B (idx 0..10)!
+  const movedPins = pins.map((p, k) => (k === 3 ? { ...p, x: p.x + 150, y: p.y - 90 } : p));
+  const res2 = applyGpxAlignment(gpx, movedPins, 2000, 1600, false);
+  for (let i = 0; i <= 10; i++) {
+    assert.equal(res.track[i][0], res2.track[i][0]);
+    assert.equal(res.track[i][1], res2.track[i][1]);
+  }
+  assert.notEqual(res.track[25][0], res2.track[25][0]);
+
+  // fitSimilarity2 sanity: pure 90deg rotation + 2x scale
+  const s2 = fitSimilarity2({ e: 0, n: 0, x: 100, y: 200 }, { e: 10, n: 0, x: 100, y: 220 });
+  const mapped = s2.map(0, 10);
+  assert.ok(Math.abs(mapped[0] - 120) < 1e-6 && Math.abs(mapped[1] - 200) < 1e-6);
+
+  // Secondary runner with different ENU falls back to global affine cleanly
+  const secGpx = {
+    ...gpx,
+    enu: enu.map(([e, n]) => [e + 50, n - 40]),
+  };
+  const secRes = applyGpxAlignment(secGpx, pins, 2000, 1600, false);
+  assert.equal(secRes.mode, 'affine');
 });
 
 console.log(`\nALL ${passed} UNIT TESTS PASSED.`);

@@ -39,6 +39,7 @@ export const state = {
   sortBy: 'order',
   lineWidth: 5,
   arrowScale: 1.0,
+  overprintScale: 1.0,
   camX: 1024,
   camY: 1024,
   zoom: 0.4,
@@ -50,6 +51,7 @@ export const state = {
   isFullscreen: false,
   pickMode: null,       // null | 'anchor' | 'course'
   alignMode: false,     // true when dragging track/pins directly on map
+  alignSubMode: 'move', // 'move' (translate track) | 'grab' (click-drag track to pull new pin)
   anchorsNeedMapRefit: false,
   hoveredPinIdx: -1,
   hoveredTrack: false,

@@ -11,6 +11,9 @@ import {
 import { parseOsimCourseJson, parseOsimReplayJson } from './core/parsers.js';
 import { detectSlowZones } from './core/metrics.js';
 import {
+  buildLegShotPlan, resolveLegShotAtTime, easeInOutCubic, computeBounds,
+} from './core/camera.js';
+import {
   configureVideoExportHooks, getCurrentVideoFrameRect, renderVideoPreviewFrame,
   updateVideoMetaAndPreview, syncZoomFromMainMap, cancelVideoExport, exportTrajectoryVideo,
 } from './export/video-export.js';
@@ -21,12 +24,12 @@ import {
   renderPkPanel, selectLeg, clearSelectedLeg, switchTab,
 } from './ui/panels.js';
 import {
-  fitBox, applyViewPreset, drawMap, setPickMode, bindMapInteractions, bindProfileInteractions,
+  fitBox, applyViewPreset, zoomViewportBy, drawMap, setPickMode, bindMapInteractions, bindProfileInteractions,
 } from './ui/viewport.js';
 import {
   loadBundle, loadQingshilingDemo, realignAllGpxRunners,
   importMapFile, importTrackFiles, importCourseFile, resetToBlank, runDpSnapOnRunners,
-  setAlignMode, resetGpxAlignment, nudgeGpxAlignment, updateAlignUi, handleDroppedFiles,
+  setAlignMode, setAlignSubMode, resetGpxAlignment, nudgeGpxAlignment, updateAlignUi, handleDroppedFiles,
 } from './ui/importers.js';
 
 const mapCanvas = document.getElementById('mapCanvas');
@@ -38,6 +41,16 @@ const mapImg = new Image();
 let lastPreviewSig = '';
 let lastPreviewTs = 0;
 let lastTs = performance.now();
+
+// Live Camera v2.1 tripod state
+let lastViewMode = state.viewMode;
+let livePlanSig = '';
+let liveShotPlan = null;
+let liveShotKey = null;
+let liveTransFrom = null;
+let liveTransTo = null;
+let liveTransStart = 0;
+let liveTransDur = 750;
 
 function tick(now) {
   const dt = Math.min(0.1, (now - lastTs) / 1000);
@@ -53,6 +66,13 @@ function tick(now) {
     updateHUD();
     refreshProfileCanvas();
   }
+  if (lastViewMode !== state.viewMode) {
+    lastViewMode = state.viewMode;
+    liveShotKey = null;
+    liveTransFrom = null;
+    liveTransTo = null;
+    livePlanSig = '';
+  }
   if (state.viewMode === 'follow') {
     const p = getPrimaryRunner();
     if (p) {
@@ -61,6 +81,46 @@ function tick(now) {
       state.targetCamX = cur.pos[0];
       state.targetCamY = cur.pos[1];
       state.targetZoom = state.followZoom;
+    }
+  } else if (state.viewMode === 'leg_fixed' || state.viewMode === 'leg_approach') {
+    const vis = getVisibleRunners();
+    const p = getPrimaryRunner();
+    const rect = mapCanvas.getBoundingClientRect();
+    if (p && p.legs?.length && rect.width > 40 && rect.height > 40) {
+      const ordered = [p, ...vis.filter(r => r !== p)];
+      const sig = `${Math.round(rect.width)}x${Math.round(rect.height)}|${ordered.map(r => `${r.id}:${r.legs?.length || 0}`).join(',')}|${state.course.imgW}x${state.course.imgH}|${state.speed}`;
+      if (sig !== livePlanSig || !liveShotPlan) {
+        const rb = computeBounds(ordered, state.course, null);
+        const rfz = Math.min(rect.width / Math.max(10, rb[2] - rb[0]), rect.height / Math.max(10, rb[3] - rb[1]));
+        liveShotPlan = buildLegShotPlan(ordered, state.course, rect.width, rect.height, rfz, 2.6, state.speed);
+        livePlanSig = sig;
+      }
+      const pt = getRunnerTimeAtGlobal(p, state.currentTime, state.selectedLegIdx, state.pkSyncMode);
+      const shot = resolveLegShotAtTime(p, pt, state.viewMode, state.selectedLegIdx, liveShotPlan);
+      if (shot && shot.key !== liveShotKey) {
+        liveTransFrom = { x: state.camX, y: state.camY, z: state.zoom };
+        liveTransTo = { x: shot.cam.x, y: shot.cam.y, z: shot.cam.z };
+        liveTransStart = now;
+        liveTransDur = liveShotKey === null ? 550 : 750;
+        liveShotKey = shot.key;
+        state.targetCamX = null;
+        state.targetCamY = null;
+        state.targetZoom = null;
+      }
+      if (liveTransTo && liveTransFrom) {
+        const u = Math.min(1, (now - liveTransStart) / liveTransDur);
+        const e = easeInOutCubic(u);
+        state.camX = liveTransFrom.x + (liveTransTo.x - liveTransFrom.x) * e;
+        state.camY = liveTransFrom.y + (liveTransTo.y - liveTransFrom.y) * e;
+        state.zoom = liveTransFrom.z + (liveTransTo.z - liveTransFrom.z) * e;
+        if (u >= 1) {
+          state.camX = liveTransTo.x;
+          state.camY = liveTransTo.y;
+          state.zoom = liveTransTo.z;
+          liveTransFrom = null;
+          liveTransTo = null;
+        }
+      }
     }
   }
   if (state.targetCamX !== null) {
@@ -143,12 +203,11 @@ function bindEvents() {
 
   // View controls
   document.getElementById('btnViewFull').addEventListener('click', () => applyViewPreset(mapCanvas, 'full', false));
-  document.getElementById('btnViewFollow').addEventListener('click', () => {
-    state.followZoom = Math.max(0.7, state.zoom);
-    applyViewPreset(mapCanvas, 'follow', false);
-  });
-  document.getElementById('btnZoomIn').addEventListener('click', () => { state.zoom = Math.min(8, state.zoom * 1.28); });
-  document.getElementById('btnZoomOut').addEventListener('click', () => { state.zoom = Math.max(0.12, state.zoom / 1.28); });
+  document.getElementById('btnViewLegFixed')?.addEventListener('click', () => applyViewPreset(mapCanvas, 'leg_fixed', false));
+  document.getElementById('btnViewLegApproach')?.addEventListener('click', () => applyViewPreset(mapCanvas, 'leg_approach', false));
+  document.getElementById('btnViewFollow').addEventListener('click', () => applyViewPreset(mapCanvas, 'follow', false));
+  document.getElementById('btnZoomIn').addEventListener('click', () => zoomViewportBy(mapCanvas, 1.28));
+  document.getElementById('btnZoomOut').addEventListener('click', () => zoomViewportBy(mapCanvas, 1 / 1.28));
   document.getElementById('btnResetView').addEventListener('click', () => applyViewPreset(mapCanvas, 'full', false));
   document.getElementById('btnMapFs').addEventListener('click', () => {
     const el = document.getElementById('mapWrap');
@@ -227,6 +286,8 @@ function bindEvents() {
   document.getElementById('btnStartBlank').addEventListener('click', () => resetToBlank());
 
   document.getElementById('btnToggleAlign')?.addEventListener('click', () => setAlignMode(!state.alignMode));
+  document.getElementById('btnAlignModeMove')?.addEventListener('click', () => setAlignSubMode('move'));
+  document.getElementById('btnAlignModeGrab')?.addEventListener('click', () => setAlignSubMode('grab'));
   document.getElementById('btnResetAlign')?.addEventListener('click', () => resetGpxAlignment(mapCanvas));
   document.getElementById('btnAlignReset')?.addEventListener('click', () => resetGpxAlignment(mapCanvas));
   document.getElementById('btnAlignDone')?.addEventListener('click', () => setAlignMode(false));
@@ -283,6 +344,10 @@ function bindEvents() {
   document.getElementById('rngArrowSz').addEventListener('input', e => {
     state.arrowScale = Number(e.target.value);
     document.getElementById('valArrowSz').textContent = `${state.arrowScale.toFixed(2)}×`;
+  });
+  document.getElementById('rngOverprintSz')?.addEventListener('input', e => {
+    state.overprintScale = Number(e.target.value);
+    document.getElementById('valOverprintSz').textContent = `${state.overprintScale.toFixed(2)}×`;
   });
   document.getElementById('inpRunnerTag').addEventListener('input', e => {
     const p = getPrimaryRunner();
@@ -415,7 +480,10 @@ window.__OREPLAY__ = {
   importMapFile: file => importMapFile(mapImg, mapCanvas, file),
   resetToBlank: () => resetToBlank(),
   setAlignMode: enabled => setAlignMode(enabled),
+  setAlignSubMode: m => setAlignSubMode(m),
   nudgeGpxAlignment: opts => nudgeGpxAlignment(opts),
+  zoomViewportBy: (factor, cx, cy) => zoomViewportBy(mapCanvas, factor, cx, cy),
+  applyViewPreset: (mode, instant) => applyViewPreset(mapCanvas, mode, instant),
 };
 
 // Boot
