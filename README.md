@@ -2,7 +2,7 @@
 
 **100% client-side orienteering trajectory replay, head-to-head PK comparison, and tripod-locked MP4 video studio.**
 
-[中文文档](./README.zh-CN.md) · [O-SIM Integration Guide](./docs/OSIM_INTEGRATION.md) · [MIT License](./LICENSE)
+[**Live Web App**](https://cjh-blip.github.io/O-Replay/) · [**Download Offline HTML**](https://github.com/cjh-blip/O-Replay/releases/latest) · [中文文档](./README.zh-CN.md) · [O-SIM Integration Guide](./docs/OSIM_INTEGRATION.md) · [MIT License](./LICENSE)
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Zero Backend](https://img.shields.io/badge/backend-zero%20(100%25%20local)-emerald.svg)
@@ -10,6 +10,13 @@
 ![O-SIM Ready](https://img.shields.io/badge/O--SIM-native%20JSON-purple.svg)
 
 O-Replay runs completely in the browser with **zero server uploads**. Drop in a real-race map image + `.gpx` watch track, **or** drop in an **O-SIM** course/replay `.json`, and export QuickRoute-style clean track maps and smooth **H.264 MP4** videos in minutes.
+
+---
+
+## Try It Now (Zero Install)
+
+- **Online Web App (Recommended)**: Open **[https://cjh-blip.github.io/O-Replay/](https://cjh-blip.github.io/O-Replay/)** — loads the Qingshiling 2-runner PK demo automatically, or drop in your own map image + `.gpx` / O-SIM `.json` (100% local in your browser, nothing uploaded).
+- **Offline Single-File HTML**: Download `O-Replay-Offline.html` from **[Releases](https://github.com/cjh-blip/O-Replay/releases/latest)** and double-click it in any modern browser — works completely offline with zero setup.
 
 ---
 
@@ -142,7 +149,6 @@ python tests/test_e2e_browser.py
 - Two-sided folded map (`Map A / Map B`) calibration UI
 - Full georeferenced `.omap` / world-file course overlay
 - Control-code-aware PK alignment across differing courses
-- Automated GitHub Pages deployment workflow
 
 ---
 

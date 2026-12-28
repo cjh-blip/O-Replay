@@ -2,7 +2,7 @@
 
 **纯前端、零上传、可离线运行的定向越野轨迹复盘、多人 PK 对比与分段运镜 MP4 视频工坊。**
 
-[English README](./README.md) · [O-SIM 对接协议](./docs/OSIM_INTEGRATION.md) · [MIT 协议](./LICENSE)
+[**在线直接使用**](https://cjh-blip.github.io/O-Replay/) · [**下载离线单文件**](https://github.com/cjh-blip/O-Replay/releases/latest) · [English README](./README.md) · [O-SIM 对接协议](./docs/OSIM_INTEGRATION.md) · [MIT 协议](./LICENSE)
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Zero Backend](https://img.shields.io/badge/backend-zero%20(100%25%20local)-emerald.svg)
@@ -10,6 +10,13 @@
 ![O-SIM Ready](https://img.shields.io/badge/O--SIM-native%20JSON-purple.svg)
 
 O-Replay 完全在浏览器本地运行，**不上传任何地图与轨迹文件**。你可以拖入真实比赛地图 + `.gpx` 手表轨迹，也可以直接拖入 **O-SIM** 导出的路线或实跑回放 `.json`，一键生成 QuickRoute 风格纯净静态轨迹图与丝滑零晃动的 **H.264 MP4** 视频。
+
+---
+
+## 立即试用 / 使用（零安装）
+
+- **在线打开即用（推荐）**：访问 **[https://cjh-blip.github.io/O-Replay/](https://cjh-blip.github.io/O-Replay/)** — 默认加载青石岭双人 PK 演示，也可直接拖入自己的比赛底图 + `.gpx` 或 O-SIM `.json`（100% 浏览器本地运行，不上传任何文件）。
+- **离线单文件（赛场无网可用）**：前往 **[Releases](https://github.com/cjh-blip/O-Replay/releases/latest)** 下载 `O-Replay-Offline.html`，双击用现代浏览器打开即可使用。
 
 ---
 
@@ -128,7 +135,6 @@ python tests/test_e2e_browser.py
 - 双面折图（`Map A / Map B`）分面配准交互界面
 - `.omap` / 地理配准世界文件原生路线叠加
 - 跨不同路线检查点编号自动对齐的 PK 对比矩阵
-- GitHub Pages 自动化部署工作流
 
 ---
 
